@@ -18,6 +18,7 @@ import {
   createLaborRow,
   createSalaryRow,
   hasPayrollVoucherLinks,
+  isPayrollPayoutLinkType,
   PAYROLL_DELETE_BLOCKED_BY_VOUCHER_MESSAGE,
   PAYROLL_EDIT_BLOCKED_BY_VOUCHER_MESSAGE,
   seedPayrollPeriodRows,
@@ -27,6 +28,8 @@ import {
   type SalaryYtdPriorTotals
 } from '../services/salary';
 import { PayrollStaff } from '../services/payrollStaff';
+import { ExportUtil } from '../services/export';
+import { ErpApi } from '../services/erpApi';
 import { useApp } from '../context/AppContext';
 import { usePageTabs, useTabDataRefresh, useTabPaneKey } from '../context/PageTabsContext';
 import { useAuth } from '../context/AuthContext';
@@ -83,6 +86,7 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
   const [staffMembers, setStaffMembers] = useState<Awaited<ReturnType<typeof PayrollStaff.getAll>>['staff']>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [activeTab, setActiveTab] = useState('salary');
   const [payrollStore, setPayrollStore] = useState<PayrollStore>({});
@@ -191,14 +195,16 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
   }, [data, keyword]);
 
   const lockedByVoucher = Boolean(data && hasPayrollVoucherLinks(data));
-  const effectiveReadOnly = readOnly || lockedByVoucher;
+  // 只有关联工资/劳务发放凭证后才完全锁定；其余关联仍可修改发放时间和备注
+  const payoutVoucherLinked = Boolean(
+    data?.voucherLinks.some((link) => isPayrollPayoutLinkType(link.linkType))
+  );
+  const effectiveReadOnly = readOnly || payoutVoucherLinked;
+  const payoutOnlyEditable = !readOnly && lockedByVoucher && !payoutVoucherLinked;
 
   const persist = useCallback(
     async (nextData: PayrollPeriodData, options: { silent?: boolean } = {}) => {
-      if (hasPayrollVoucherLinks(nextData) || (data && hasPayrollVoucherLinks(data))) {
-        message.warning(PAYROLL_EDIT_BLOCKED_BY_VOUCHER_MESSAGE);
-        return;
-      }
+      if (effectiveReadOnly) return;
       setSaving(true);
       try {
         await Salary.savePeriod({
@@ -221,7 +227,7 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
         setSaving(false);
       }
     },
-    [periodKey, data, message, refresh, user?.nickname, user?.username]
+    [effectiveReadOnly, periodKey, data, message, refresh, user?.nickname, user?.username]
   );
 
   const updateSalaryRows = (salaryRows: PayrollPeriodData['salaryRows']) => {
@@ -258,7 +264,7 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
     nextSalaryRows: PayrollPeriodData['salaryRows'],
     nextLaborRows: PayrollPeriodData['laborRows']
   ) => {
-    if (effectiveReadOnly || !data) return;
+    if (effectiveReadOnly || lockedByVoucher || !data) return;
     if (isPeriodEmpty({ salaryRows: nextSalaryRows, laborRows: nextLaborRows })) {
       if (hasPayrollVoucherLinks(data)) {
         message.warning(PAYROLL_DELETE_BLOCKED_BY_VOUCHER_MESSAGE);
@@ -298,6 +304,29 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
     });
   };
 
+  const handleExport = async () => {
+    if (!data || loading || saving || data.periodKey !== periodKey) return;
+    setExporting(true);
+    const loadingKey = 'payroll-sheet-export';
+    message.loading({ content: '正在生成 Excel…', key: loadingKey, duration: 0 });
+    try {
+      const result = await ExportUtil.exportPayrollSheetWorkbook(data);
+      message.success({
+        content: `已导出：工资 ${result.salaryCount} 人，劳务 ${result.laborCount} 人`,
+        key: loadingKey
+      });
+      await ErpApi.addAuditLog(
+        '导出',
+        '工资表',
+        `${periodLabel}：工资 ${result.salaryCount} 人，劳务 ${result.laborCount} 人`
+      );
+    } catch (err) {
+      message.error({ content: (err as Error).message || '导出失败', key: loadingKey });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const handleDeleteSheet = async () => {
     if (data && hasPayrollVoucherLinks(data)) {
       message.warning(PAYROLL_DELETE_BLOCKED_BY_VOUCHER_MESSAGE);
@@ -319,9 +348,19 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
         <Space wrap size={12} align="center">
           <span className="payroll-sheet-detail-panel__period">{periodLabel}</span>
           {lockedByVoucher ? (
-            <Tooltip title={PAYROLL_EDIT_BLOCKED_BY_VOUCHER_MESSAGE}>
-              <span className="payroll-sheet-detail-panel__readonly-hint">已关联凭证 · 仅可查看</span>
-            </Tooltip>
+            payoutVoucherLinked ? (
+              <Tooltip title={PAYROLL_EDIT_BLOCKED_BY_VOUCHER_MESSAGE}>
+                <span className="payroll-sheet-detail-panel__readonly-hint">
+                  已关联工资/劳务发放凭证 · 仅可查看
+                </span>
+              </Tooltip>
+            ) : (
+              <span className="payroll-sheet-detail-panel__readonly-hint">
+                {payoutOnlyEditable
+                  ? '已关联凭证 · 可修改发放时间和备注'
+                  : '已关联凭证 · 仅可查看'}
+              </span>
+            )
           ) : null}
           <Input
             allowClear
@@ -335,19 +374,26 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
             刷新
           </Button>
         </Space>
-        {!effectiveReadOnly ? (
-          <Space wrap size={8} className="payroll-sheet-detail-panel__actions">
+        <Space wrap size={8} className="payroll-sheet-detail-panel__actions">
+          {!effectiveReadOnly ? (
             <Button type="primary" loading={saving} onClick={() => void handleSave()}>
               保存
             </Button>
-            <Button icon={<DownloadOutlined />} disabled>
-              导出
-            </Button>
+          ) : null}
+          <Button
+            icon={<DownloadOutlined />}
+            loading={exporting}
+            disabled={!data || loading || saving}
+            onClick={() => void handleExport()}
+          >
+            导出
+          </Button>
+          {!effectiveReadOnly && !lockedByVoucher ? (
             <Button danger icon={<DeleteOutlined />} onClick={() => void handleDeleteSheet()}>
               删除
             </Button>
-          </Space>
-        ) : null}
+          ) : null}
+        </Space>
       </div>
 
       <div className="payroll-sheet-detail-panel__table">
@@ -369,14 +415,15 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
                   totals={data?.salaryTotals ?? EMPTY_SALARY_TOTALS}
                   staffMembers={staffMembers}
                   readOnly={effectiveReadOnly}
+                  lockedExceptPayout={payoutOnlyEditable}
                   loading={tableLoading}
                   onChange={(rows) => updateSalaryRows(rows)}
                   onAddRow={() => {
-                    if (!data || effectiveReadOnly) return;
+                    if (!data || effectiveReadOnly || lockedByVoucher) return;
                     updateSalaryRows([...data.salaryRows, createSalaryRow(periodKey)]);
                   }}
                   onRemoveRow={(id) => {
-                    if (!data || effectiveReadOnly) return;
+                    if (!data || effectiveReadOnly || lockedByVoucher) return;
                     handleRemoveRow(
                       data.salaryRows.filter((row) => row.id !== id),
                       data.laborRows
@@ -406,14 +453,15 @@ export default function PayrollSheetDetailPanel({ readOnly = false }: { readOnly
                   }}
                   staffMembers={staffMembers}
                   readOnly={effectiveReadOnly}
+                  lockedExceptPayout={payoutOnlyEditable}
                   loading={tableLoading}
                   onChange={(rows) => updateLaborRows(rows)}
                   onAddRow={() => {
-                    if (!data || effectiveReadOnly) return;
+                    if (!data || effectiveReadOnly || lockedByVoucher) return;
                     updateLaborRows([...data.laborRows, createLaborRow(periodKey)]);
                   }}
                   onRemoveRow={(id) => {
-                    if (!data || effectiveReadOnly) return;
+                    if (!data || effectiveReadOnly || lockedByVoucher) return;
                     handleRemoveRow(
                       data.salaryRows,
                       data.laborRows.filter((row) => row.id !== id)

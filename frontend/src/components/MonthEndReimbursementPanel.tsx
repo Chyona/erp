@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import {
   Button,
@@ -6,6 +6,7 @@ import {
   Alert,
   Space,
   Tag,
+  Select,
   App
 } from 'antd';
 import AppTable from './AppTable';
@@ -36,6 +37,7 @@ export default function MonthEndReimbursementPanel({ readOnly = false }: { readO
   const [loading, setLoading] = useState(false);
   const [submittingPerson, setSubmittingPerson] = useState('');
   const [viewId, setViewId] = useState<string | null>(null);
+  const [personFilter, setPersonFilter] = useState<string | undefined>(undefined);
 
   const periodLabel = formatTaxExemptionPeriod(period);
   const periodKey = taxExemptionPeriodKey(period);
@@ -55,6 +57,37 @@ export default function MonthEndReimbursementPanel({ readOnly = false }: { readO
   useEffect(() => {
     loadSummary();
   }, [periodKey, refreshKey, tabDataRefresh]);
+
+  useEffect(() => {
+    setPersonFilter(undefined);
+  }, [periodKey]);
+
+  const personOptions = useMemo(
+    () =>
+      (summary?.personGroups || []).map((group) => ({
+        value: group.person,
+        label: group.person
+      })),
+    [summary]
+  );
+
+  const filteredGroups = useMemo(() => {
+    const groups = summary?.personGroups || [];
+    return personFilter ? groups.filter((group) => group.person === personFilter) : groups;
+  }, [personFilter, summary]);
+
+  const filteredAdvances = useMemo(() => {
+    const advances = summary?.advances || [];
+    return personFilter ? advances.filter((item) => item.person === personFilter) : advances;
+  }, [personFilter, summary]);
+
+  const filteredPendingGroups = filteredGroups.filter((group) => !group.reimbursementVoucher);
+  const filteredPendingTotal = Math.round(
+    filteredPendingGroups.reduce((sum, group) => sum + group.total, 0) * 100
+  ) / 100;
+  const filteredReturnedCount = filteredGroups.filter(
+    (group) => group.reimbursementVoucher
+  ).length;
 
   const handleCreate = async (person) => {
     const group = summary?.personGroups.find((g) => g.person === person);
@@ -211,6 +244,17 @@ export default function MonthEndReimbursementPanel({ readOnly = false }: { readO
           loading={loading}
           typeOptions={[{ value: 'month', label: '按月' }]}
         />
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder="按垫付人过滤"
+          style={{ minWidth: 160 }}
+          value={personFilter}
+          options={personOptions}
+          disabled={!personOptions.length}
+          onChange={(value) => setPersonFilter(value)}
+        />
         <Button onClick={() => navigate('/ledger')}>打开明细账</Button>
       </Space>
 
@@ -236,12 +280,11 @@ export default function MonthEndReimbursementPanel({ readOnly = false }: { readO
         <>
           <div className="tax-exemption-panel__stats">
             <Text>
-              待归还：<strong>{summary?.pendingPeople || 0}</strong> 人，合计{' '}
-              <strong>¥{(summary?.pendingTotal || 0).toFixed(2)}</strong>
+              待归还：<strong>{filteredPendingGroups.length}</strong> 人，合计{' '}
+              <strong>¥{filteredPendingTotal.toFixed(2)}</strong>
             </Text>
             <Text type="secondary">
-              已归还 {summary?.personGroups.filter((g) => g.reimbursementVoucher).length || 0} 人 ·
-              垫付明细 {summary?.advances.length || 0} 笔
+              已归还 {filteredReturnedCount} 人 · 垫付明细 {filteredAdvances.length} 笔
             </Text>
           </div>
 
@@ -256,7 +299,7 @@ export default function MonthEndReimbursementPanel({ readOnly = false }: { readO
                   bordered
                   rowKey="person"
                   columns={groupColumns}
-                  dataSource={summary.personGroups}
+                  dataSource={filteredGroups}
                   pagination={false}
                   loading={loading}
                 />
@@ -275,9 +318,10 @@ export default function MonthEndReimbursementPanel({ readOnly = false }: { readO
                   bordered
                   rowKey="id"
                   columns={detailColumns}
-                  dataSource={summary.advances}
+                  dataSource={filteredAdvances}
                   pagination={false}
                   loading={loading}
+                  locale={{ emptyText: personFilter ? '该垫付人本月暂无垫付记录' : '暂无数据' }}
                 />
               </div>
             </>

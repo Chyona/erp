@@ -94,6 +94,8 @@ type SalaryPayrollTableProps = {
   totals: PayrollPeriodView['salaryTotals'];
   staffMembers: PayrollStaffMember[];
   readOnly?: boolean;
+  /** 仅发放时间可编辑，其余字段锁定（已关联计提、未关联发放时） */
+  lockedExceptPayout?: boolean;
   loading?: boolean;
   onChange: (rows: SalaryPayrollRow[]) => void;
   onAddRow: () => void;
@@ -144,11 +146,14 @@ export default function SalaryPayrollTable({
   totals,
   staffMembers,
   readOnly = false,
+  lockedExceptPayout = false,
   loading = false,
   onChange,
   onAddRow,
   onRemoveRow
 }: SalaryPayrollTableProps) {
+  // 其他字段是否锁定（发放时间单独按 readOnly 判断）
+  const fieldsReadOnly = readOnly || lockedExceptPayout;
   const staffOptions = useMemo(
     () =>
       staffMembers
@@ -196,7 +201,7 @@ export default function SalaryPayrollTable({
       fixed: 'left',
       align: 'center',
       render: (_, record) =>
-        readOnly ? null : (
+        fieldsReadOnly ? null : (
           <PayrollRowActions onAddRow={onAddRow} onRemoveRow={() => onRemoveRow(record.id)} />
         )
     },
@@ -206,7 +211,7 @@ export default function SalaryPayrollTable({
       width: PAYROLL_BASIC_STAFF_WIDTH,
       fixed: 'left',
       render: (_value, record) =>
-        readOnly ? (
+        fieldsReadOnly ? (
           record.name || '—'
         ) : (
           <Select
@@ -228,23 +233,21 @@ export default function SalaryPayrollTable({
     {
       title: '本期工资',
       children: [
-        moneyColumn('基本工资', 'baseSalary', patchRow, readOnly),
-        moneyColumn('津贴', 'allowance', patchRow, readOnly),
-        moneyColumn('绩效奖金', 'performanceBonus', patchRow, readOnly, PAYROLL_MONEY_WIDTH_LG),
-        moneyColumn('补贴', 'subsidy', patchRow, readOnly),
-        moneyColumn('缺勤扣款', 'absenceDeduction', patchRow, readOnly, PAYROLL_MONEY_WIDTH_MD),
+        moneyColumn('基本工资', 'baseSalary', patchRow, fieldsReadOnly),
+        moneyColumn('津贴', 'allowance', patchRow, fieldsReadOnly),
+        moneyColumn('绩效奖金', 'performanceBonus', patchRow, fieldsReadOnly, PAYROLL_MONEY_WIDTH_LG),
+        moneyColumn('补贴', 'subsidy', patchRow, fieldsReadOnly),
+        moneyColumn('缺勤扣款', 'absenceDeduction', patchRow, fieldsReadOnly, PAYROLL_MONEY_WIDTH_MD),
         calcColumn('应发工资', 'preTaxSalary', PAYROLL_PRETAX_WIDTH, PAYROLL_COLUMN_HINTS.preTaxSalary)
       ]
     },
     {
       title: '社保公积金',
       children: [
-        moneyColumn('基本养老保险费', 'pension', patchRow, readOnly, PAYROLL_SOCIAL_PENSION_WIDTH),
-        moneyColumn('基本医疗保险费', 'medical', patchRow, readOnly, PAYROLL_SOCIAL_MEDICAL_WIDTH),
-        moneyColumn('失业保险费', 'unemployment', patchRow, readOnly, PAYROLL_MONEY_WIDTH_MD),
-        moneyColumn('工伤险', 'workInjury', patchRow, readOnly),
-        moneyColumn('生育险', 'maternityInsurance', patchRow, readOnly),
-        moneyColumn('住房公积金', 'housingFund', patchRow, readOnly, PAYROLL_MONEY_WIDTH_MD),
+        moneyColumn('基本养老保险费', 'pension', patchRow, fieldsReadOnly, PAYROLL_SOCIAL_PENSION_WIDTH),
+        moneyColumn('基本医疗保险费', 'medical', patchRow, fieldsReadOnly, PAYROLL_SOCIAL_MEDICAL_WIDTH),
+        moneyColumn('失业保险费', 'unemployment', patchRow, fieldsReadOnly, PAYROLL_MONEY_WIDTH_MD),
+        moneyColumn('住房公积金', 'housingFund', patchRow, fieldsReadOnly, PAYROLL_MONEY_WIDTH_MD),
         calcColumn(
           '社保公积金合计',
           'socialSecurityTotal',
@@ -257,7 +260,7 @@ export default function SalaryPayrollTable({
       '其他扣除',
       'otherDeduction',
       patchRow,
-      readOnly,
+      fieldsReadOnly,
       PAYROLL_OTHER_DEDUCTION_WIDTH,
       PAYROLL_COLUMN_HINTS.otherDeduction
     ),
@@ -275,7 +278,7 @@ export default function SalaryPayrollTable({
           '子女教育',
           'childEducation',
           patchRow,
-          readOnly,
+          fieldsReadOnly,
           PAYROLL_SPECIAL_ADDITIONAL_WIDTH,
           PAYROLL_COLUMN_HINTS.childEducation
         ),
@@ -283,7 +286,7 @@ export default function SalaryPayrollTable({
           '住房贷款',
           'housingLoan',
           patchRow,
-          readOnly,
+          fieldsReadOnly,
           PAYROLL_SPECIAL_ADDITIONAL_WIDTH,
           PAYROLL_COLUMN_HINTS.housingLoan
         ),
@@ -291,7 +294,7 @@ export default function SalaryPayrollTable({
           '住房租金',
           'housingRent',
           patchRow,
-          readOnly,
+          fieldsReadOnly,
           PAYROLL_SPECIAL_ADDITIONAL_WIDTH,
           PAYROLL_COLUMN_HINTS.housingRent
         ),
@@ -299,7 +302,7 @@ export default function SalaryPayrollTable({
           '赡养老人',
           'elderlySupport',
           patchRow,
-          readOnly,
+          fieldsReadOnly,
           PAYROLL_SPECIAL_ADDITIONAL_WIDTH,
           PAYROLL_COLUMN_HINTS.elderlySupport
         ),
@@ -307,7 +310,7 @@ export default function SalaryPayrollTable({
           '继续教育',
           'continuingEducation',
           patchRow,
-          readOnly,
+          fieldsReadOnly,
           PAYROLL_SPECIAL_ADDITIONAL_WIDTH,
           PAYROLL_COLUMN_HINTS.continuingEducation
         ),
@@ -315,7 +318,7 @@ export default function SalaryPayrollTable({
           '婴幼儿照护',
           'infantCare',
           patchRow,
-          readOnly,
+          fieldsReadOnly,
           PAYROLL_SPECIAL_ADDITIONAL_INFANT_WIDTH,
           PAYROLL_COLUMN_HINTS.infantCare
         )
@@ -389,8 +392,6 @@ export default function SalaryPayrollTable({
     totals.pension,
     totals.medical,
     totals.unemployment,
-    totals.workInjury,
-    totals.maternityInsurance,
     totals.housingFund,
     totals.socialSecurityTotal,
     totals.otherDeduction,

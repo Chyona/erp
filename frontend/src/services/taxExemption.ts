@@ -332,14 +332,14 @@ export async function createCarryForward(period, { approve = true } = {}) {
         accountCode: acc2221.code,
         accountName: acc2221.name,
         debit: line.taxAmount,
-        credit: 0
+        credit: ''
       })),
       {
         summary: `${periodLabel}免税结转-${acc5301.name}`,
         accountId: acc5301.id,
         accountCode: acc5301.code,
         accountName: acc5301.name,
-        debit: 0,
+        debit: '',
         credit: totalTax
       }
     ],
@@ -456,14 +456,14 @@ export function buildVirtualTaxExemptionEntries(
       accountCode: acc2221.code,
       accountName: acc2221.name,
       debit: line.taxAmount,
-      credit: 0
+      credit: ''
     })),
     {
       summary: `${periodLabel}免税结转-${acc5301.name}`,
       accountId: acc5301.id,
       accountCode: acc5301.code,
       accountName: acc5301.name,
-      debit: 0,
+      debit: '',
       credit: totalTax
     }
   ];

@@ -259,8 +259,8 @@ function buildClosingEntries(
       accountId: account.id,
       accountCode: account.code,
       accountName: account.name,
-      debit,
-      credit
+      debit: debit || '',
+      credit: credit || ''
     });
   }
 
@@ -279,7 +279,7 @@ function buildClosingEntries(
       accountCode: profitAccount.code,
       accountName: profitAccount.name,
       debit: totalCredit,
-      credit: 0
+      credit: ''
     });
   }
   if (Math.abs(totalDebit) >= 0.005) {
@@ -288,7 +288,7 @@ function buildClosingEntries(
       accountId: profitAccount.id,
       accountCode: profitAccount.code,
       accountName: profitAccount.name,
-      debit: 0,
+      debit: '',
       credit: totalDebit
     });
   }

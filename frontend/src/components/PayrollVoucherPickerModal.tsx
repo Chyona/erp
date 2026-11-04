@@ -84,9 +84,9 @@ export default function PayrollVoucherPickerModal({
     void Voucher.getAll()
       .then((list) => {
         setVouchers(
-          list
-            .filter((item) => item.status !== Voucher.STATUS.DRAFT)
-            .sort((a, b) => b.date.localeCompare(a.date) || b.voucherNo.localeCompare(a.voucherNo))
+          [...list].sort(
+            (a, b) => b.date.localeCompare(a.date) || b.voucherNo.localeCompare(a.voucherNo)
+          )
         );
       })
       .finally(() => setLoading(false));

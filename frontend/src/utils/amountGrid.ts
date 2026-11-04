@@ -5,7 +5,13 @@ export function amountToDigits(amount) {
   const raw = String(amount ?? '').trim();
   if (!raw) return new Array(11).fill('');
   const n = Math.abs(parseFloat(raw));
-  if (!Number.isFinite(n) || n === 0) return new Array(11).fill('');
+  if (!Number.isFinite(n)) return new Array(11).fill('');
+  // 明确录入 0 时在“分”列显示 0，区别于空值
+  if (n === 0) {
+    const zeroDigits = new Array(11).fill('');
+    zeroDigits[10] = '0';
+    return zeroDigits;
+  }
   const fixed = n.toFixed(2);
   const combined = fixed.replace('.', '');
   const digits = new Array(11).fill('');
@@ -90,7 +96,7 @@ export function evaluateAmountExpression(raw: string): number | null {
   if (!/^[\d+\-*/().\s]+$/.test(expr)) return null;
   try {
     const result = Function(`"use strict"; return (${expr})`)();
-    if (typeof result !== 'number' || !Number.isFinite(result) || result === 0) return null;
+    if (typeof result !== 'number' || !Number.isFinite(result)) return null;
     return Math.round(result * 100) / 100;
   } catch {
     return null;

@@ -224,7 +224,7 @@ export async function createReimbursementVoucher(period, person, { approve = tru
       accountCode: acc2241.code,
       accountName: acc2241.name,
       debit: amount,
-      credit: 0
+      credit: ''
     });
   }
 
@@ -233,7 +233,7 @@ export async function createReimbursementVoucher(period, person, { approve = tru
     accountId: acc1002.id,
     accountCode: acc1002.code,
     accountName: acc1002.name,
-    debit: 0,
+    debit: '',
     credit: group.total
   });
 

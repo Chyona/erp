@@ -14,7 +14,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import ScrollTable from './ScrollTable';
 import PayrollVoucherPickerModal from './PayrollVoucherPickerModal';
 import PayrollVoucherLinkRow from './PayrollVoucherLinkRow';
-import { Salary, hasPayrollVoucherLinks, PAYROLL_DELETE_BLOCKED_BY_VOUCHER_MESSAGE, type PayrollSheetListItem, type PayrollVoucherLinkType, type PayrollVoucherLinkView } from '../services/salary';
+import { Salary, hasPayrollVoucherLinks, isPayrollPayoutLinkType, PAYROLL_DELETE_BLOCKED_BY_VOUCHER_MESSAGE, type PayrollSheetListItem, type PayrollVoucherLinkType, type PayrollVoucherLinkView } from '../services/salary';
 import { useTabDataRefresh } from '../context/PageTabsContext';
 import { useApp } from '../context/AppContext';
 import { usePageTabs } from '../context/PageTabsContext';
@@ -22,7 +22,12 @@ import { useAuth } from '../context/AuthContext';
 import { useVoucherPageNavigation } from '../hooks/useVoucherPageNavigation';
 import { confirmDanger } from '../utils/confirmAction';
 import { clampMonthRangeToToday, clampMonthToToday, disableFutureMonth } from '../utils/dateConstraints';
-import { defaultPayrollMonthDayjs, defaultPayrollMonthRange, taxExemptionPeriodKey } from '../utils/reportPeriod';
+import {
+  defaultPayrollMonthDayjs,
+  loadPayrollMonthRange,
+  savePayrollMonthRange,
+  taxExemptionPeriodKey
+} from '../utils/reportPeriod';
 
 function monthKey(value: Dayjs) {
   return taxExemptionPeriodKey({ type: 'month', year: value.year(), month: value.month() + 1 });
@@ -39,7 +44,7 @@ export default function PayrollSheetListPanel({ readOnly = false }: { readOnly?:
   const { openPageTab } = usePageTabs();
   const { user } = useAuth();
   const { openVoucherEdit } = useVoucherPageNavigation();
-  const [range, setRange] = useState<[Dayjs, Dayjs]>(() => defaultPayrollMonthRange());
+  const [range, setRange] = useState<[Dayjs, Dayjs]>(() => loadPayrollMonthRange());
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<PayrollSheetListItem[]>([]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
@@ -219,45 +224,57 @@ export default function PayrollSheetListPanel({ readOnly = false }: { readOnly?:
       width: 90,
       fixed: 'left',
       align: 'center',
-      render: (_, record) => (
-        <Space size={2}>
-          <Button
-            type="text"
-            size="small"
-            icon={hasPayrollVoucherLinks(record) ? <EyeOutlined /> : <EditOutlined />}
-            aria-label={hasPayrollVoucherLinks(record) ? '查看' : '编辑'}
-            title={hasPayrollVoucherLinks(record) ? '已关联凭证，仅可查看' : '编辑'}
-            onClick={() => openDetail(record.periodKey)}
-          />
-          {!readOnly ? (
-            <>
-              <Button
-                type="text"
-                size="small"
-                icon={<LinkOutlined />}
-                aria-label="关联凭证"
-                title="关联凭证"
-                onClick={() => void openLinkModal(record)}
-              />
-              <Tooltip
-                title={
-                  hasPayrollVoucherLinks(record) ? PAYROLL_DELETE_BLOCKED_BY_VOUCHER_MESSAGE : undefined
-                }
-              >
+      render: (_, record) => {
+        // 只有关联工资/劳务发放凭证后才完全只读；其余关联仍可修改发放时间
+        const payoutLinked = record.paymentVouchers.some((link) =>
+          isPayrollPayoutLinkType(link.linkType)
+        );
+        const hasAnyLink = hasPayrollVoucherLinks(record);
+        const title = payoutLinked
+          ? '已关联工资/劳务发放凭证，仅可查看'
+          : hasAnyLink
+            ? '已关联凭证，可修改发放时间'
+            : '编辑';
+        return (
+          <Space size={2}>
+            <Button
+              type="text"
+              size="small"
+              icon={payoutLinked ? <EyeOutlined /> : <EditOutlined />}
+              aria-label={payoutLinked ? '查看' : '编辑'}
+              title={title}
+              onClick={() => openDetail(record.periodKey)}
+            />
+            {!readOnly ? (
+              <>
                 <Button
                   type="text"
                   size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  aria-label="删除"
-                  disabled={hasPayrollVoucherLinks(record)}
-                  onClick={() => void handleDelete(record)}
+                  icon={<LinkOutlined />}
+                  aria-label="关联凭证"
+                  title="关联凭证"
+                  onClick={() => void openLinkModal(record)}
                 />
-              </Tooltip>
-            </>
-          ) : null}
-        </Space>
-      )
+                <Tooltip
+                  title={
+                    hasPayrollVoucherLinks(record) ? PAYROLL_DELETE_BLOCKED_BY_VOUCHER_MESSAGE : undefined
+                  }
+                >
+                  <Button
+                    type="text"
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    aria-label="删除"
+                    disabled={hasPayrollVoucherLinks(record)}
+                    onClick={() => void handleDelete(record)}
+                  />
+                </Tooltip>
+              </>
+            ) : null}
+          </Space>
+        );
+      }
     },
     {
       title: '工资月份',
@@ -339,7 +356,10 @@ export default function PayrollSheetListPanel({ readOnly = false }: { readOnly?:
             onChange={(values) => {
               if (values?.[0] && values[1]) {
                 const clamped = clampMonthRangeToToday([values[0], values[1]]);
-                if (clamped) setRange(clamped);
+                if (clamped) {
+                  setRange(clamped);
+                  savePayrollMonthRange(clamped);
+                }
               }
             }}
           />

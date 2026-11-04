@@ -25,6 +25,8 @@ type LaborLedgerTableProps = {
   totals: PayrollPeriodView['laborTotals'];
   staffMembers?: PayrollStaffMember[];
   readOnly?: boolean;
+  /** 仅发放时间、备注可编辑，其余字段锁定（已关联计提、未关联发放时） */
+  lockedExceptPayout?: boolean;
   loading?: boolean;
   fillPage?: boolean;
   onChange: (rows: LaborLedgerRow[]) => void;
@@ -70,11 +72,14 @@ export default function LaborLedgerTable({
   totals,
   staffMembers = [],
   readOnly = false,
+  lockedExceptPayout = false,
   loading = false,
   onChange,
   onAddRow,
   onRemoveRow
 }: LaborLedgerTableProps) {
+  // 其他字段是否锁定（发放时间、备注单独按 readOnly 判断）
+  const fieldsReadOnly = readOnly || lockedExceptPayout;
   const staffOptions = useMemo(
     () =>
       staffMembers
@@ -110,7 +115,7 @@ export default function LaborLedgerTable({
       fixed: 'left',
       align: 'center',
       render: (_, record) =>
-        readOnly ? null : (
+        fieldsReadOnly ? null : (
           <PayrollRowActions onAddRow={onAddRow} onRemoveRow={() => onRemoveRow(record.id)} />
         )
     },
@@ -120,7 +125,7 @@ export default function LaborLedgerTable({
       width: LABOR_BASIC_NAME_WIDTH,
       fixed: 'left',
       render: (_value, record) => {
-        if (readOnly) {
+        if (fieldsReadOnly) {
           return record.name || '—';
         }
         if (staffOptions.length) {
@@ -155,8 +160,8 @@ export default function LaborLedgerTable({
         );
       }
     },
-    moneyColumn('税前总额', 'grossAmount', patchRow, readOnly),
-    moneyColumn('个人缴纳增值税', 'personalVat', patchRow, readOnly, 128),
+    moneyColumn('税前总额', 'grossAmount', patchRow, fieldsReadOnly),
+    moneyColumn('个人缴纳增值税', 'personalVat', patchRow, fieldsReadOnly, 128),
     calcColumn('个人缴纳增值税后收入', 'incomeAfterVat', 152),
     calcColumn('免税费用', 'taxExemptExpense', 104),
     calcColumn('应纳税所得额', 'taxableIncome', 120),

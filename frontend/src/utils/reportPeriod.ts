@@ -1,4 +1,5 @@
 import dayjs, { type Dayjs } from 'dayjs';
+import { clampMonthRangeToToday } from './dateConstraints';
 
 export function defaultReportPeriod() {
   const now = dayjs();
@@ -26,6 +27,40 @@ export function defaultPayrollMonthDayjs(): Dayjs {
 export function defaultPayrollMonthRange(): [Dayjs, Dayjs] {
   const current = defaultPayrollMonthDayjs();
   return [current, current];
+}
+
+const PAYROLL_MONTH_RANGE_STORAGE_KEY = 'erp_payroll_month_range';
+
+/** 读取上次工资表查询月份；无记录或无效时回退当月 */
+export function loadPayrollMonthRange(): [Dayjs, Dayjs] {
+  const fallback = defaultPayrollMonthRange();
+  try {
+    const raw = localStorage.getItem(PAYROLL_MONTH_RANGE_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as { start?: unknown; end?: unknown };
+    if (typeof parsed.start !== 'string' || typeof parsed.end !== 'string') return fallback;
+    const start = dayjs(parsed.start);
+    const end = dayjs(parsed.end);
+    if (!start.isValid() || !end.isValid()) return fallback;
+    return clampMonthRangeToToday([start, end]) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 记录本次工资表查询月份 */
+export function savePayrollMonthRange(range: [Dayjs, Dayjs]): void {
+  try {
+    localStorage.setItem(
+      PAYROLL_MONTH_RANGE_STORAGE_KEY,
+      JSON.stringify({
+        start: range[0].startOf('month').format('YYYY-MM-DD'),
+        end: range[1].startOf('month').format('YYYY-MM-DD')
+      })
+    );
+  } catch {
+    // 存储失败时不影响查询
+  }
 }
 
 export function currentReportQuarterPeriod() {

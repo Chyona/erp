@@ -12,6 +12,7 @@ import VoucherAttachmentColumn from './VoucherAttachmentColumn';
 import VoucherAttachmentControls from './VoucherAttachmentControls';
 import VoucherPhraseAutoComplete from './VoucherPhraseAutoComplete';
 import { amountToChineseUppercase, formatAccountingPeriod } from '../utils/amountGrid';
+import { hasVoucherAmount } from '../utils/voucherAmount';
 import { Accounts } from '../services/accounts';
 
 const MIN_ROWS = 4;
@@ -165,9 +166,7 @@ function VoucherEntrySheet({
                     const amountValue = (side: 'debit' | 'credit') => {
                       if (!entry) return '';
                       const raw = entry[side];
-                      if (raw === '' || raw === undefined || raw === null) return '';
-                      const n = parseFloat(String(raw));
-                      return Number.isFinite(n) && n !== 0 ? raw : '';
+                      return hasVoucherAmount(raw) ? raw : '';
                     };
                     const accountPreview =
                       entry && [entry.accountCode, entry.accountName].filter(Boolean).join(' ');

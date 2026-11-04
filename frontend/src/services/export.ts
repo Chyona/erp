@@ -5,6 +5,8 @@ import { resolveAttachmentDisplayName, downloadAttachment } from '../utils/attac
 import { mergeBalanceSheetRows } from '../utils/balanceSheetRows';
 import { formatStoredTaxExemptionPeriod } from '../utils/reportPeriod';
 import { formatBalanceDirection } from '../utils/ledgerDisplay';
+import { hasVoucherAmount } from '../utils/voucherAmount';
+import type { PayrollPeriodView } from './salary';
 
 function escapeHtml(text: unknown): string {
   return String(text ?? '')
@@ -378,7 +380,7 @@ function buildPrintPageSetup() {
   };
 }
 
-function sheetCreateOptions(views?: { state: 'frozen'; ySplit: number }[]) {
+function sheetCreateOptions(views?: { state: 'frozen'; xSplit?: number; ySplit?: number }[]) {
   return {
     ...(views ? { views } : {}),
     pageSetup: buildPrintPageSetup()
@@ -386,10 +388,10 @@ function sheetCreateOptions(views?: { state: 'frozen'; ySplit: number }[]) {
 }
 
 /** 打印页边距与居中（须在写完表格后再次确认，避免被覆盖） */
-function applyPrintPageSetup(sheet) {
+function applyPrintPageSetup(sheet, orientation: 'portrait' | 'landscape' = 'portrait') {
   const next = buildPrintPageSetup();
   sheet.pageSetup.paperSize = next.paperSize;
-  sheet.pageSetup.orientation = next.orientation;
+  sheet.pageSetup.orientation = orientation;
   sheet.pageSetup.fitToPage = false;
   sheet.pageSetup.scale = 100;
   sheet.pageSetup.fitToWidth = undefined;
@@ -402,9 +404,12 @@ function applyPrintPageSetup(sheet) {
 }
 
 async function workbookToBlob(workbook) {
-  // 写出前再刷一遍每个工作表的页面设置
+  // 写出前再刷一遍每个工作表的页面设置（保留各表已设置的纸张方向）
   workbook.eachSheet((sheet) => {
-    applyPrintPageSetup(sheet);
+    applyPrintPageSetup(
+      sheet,
+      sheet.pageSetup.orientation === 'landscape' ? 'landscape' : 'portrait'
+    );
   });
   const buffer = await workbook.xlsx.writeBuffer();
   return new Blob([buffer], {
@@ -730,6 +735,422 @@ function addBalanceSheetSheet(
   applyPrintPageSetup(sheet);
 }
 
+/** 工资表模板列（与用户提供的 Excel 工资表格式一致） */
+const PAYROLL_SALARY_EXPORT_HEADERS = [
+  '编号',
+  '姓名*',
+  '基本工资',
+  '住房补贴',
+  '交通补贴',
+  '绩效奖金',
+  '全勤',
+  '提成',
+  '应发合计',
+  '事假',
+  '其他扣减',
+  '扣款合计',
+  '税前工资',
+  '专项附加扣除',
+  '个人公积金',
+  '个人社保',
+  '个税',
+  '实发工资',
+  '发放时间'
+];
+
+const PAYROLL_SALARY_EXPORT_COL_WIDTHS = [
+  6, 12, 10, 10, 10, 10, 8, 8, 11, 9, 10, 10, 11, 12, 11, 11, 9, 11, 12
+];
+
+/** 工资表分组表头（列号为 1 开始） */
+const PAYROLL_SALARY_EXPORT_GROUPS = [
+  { title: '应发工资※', start: 3, end: 8 },
+  { title: '扣款事项※', start: 10, end: 11 },
+  { title: '代扣项', start: 15, end: 17 }
+];
+
+/** 工资表高亮列：税前工资、实发工资黄色；专项附加扣除浅绿 */
+const PAYROLL_SALARY_HIGHLIGHT_COLUMNS = new Map<number, string>([
+  [13, 'FFFFFF00'],
+  [14, 'FFE2EFDA'],
+  [18, 'FFFFFF00']
+]);
+
+const PAYROLL_EXPORT_BORDER = { style: 'thin', color: { argb: 'FF000000' } };
+const PAYROLL_EXPORT_BORDERS = {
+  top: PAYROLL_EXPORT_BORDER,
+  left: PAYROLL_EXPORT_BORDER,
+  bottom: PAYROLL_EXPORT_BORDER,
+  right: PAYROLL_EXPORT_BORDER
+};
+
+/** 工资/劳务表头统一样式：白底黑字、黑色边框；重点列可标红 */
+function applyPayrollHeaderCell(
+  cell,
+  { red = false, fill = 'FFFFFFFF' }: { red?: boolean; fill?: string } = {}
+) {
+  cell.font = {
+    bold: true,
+    size: 11,
+    color: { argb: red ? 'FFFF0000' : 'FF000000' }
+  };
+  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fill } };
+  cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  cell.border = PAYROLL_EXPORT_BORDERS;
+}
+
+const PAYROLL_LABOR_EXPORT_HEADERS = [
+  '序号',
+  '姓名',
+  '税前总额',
+  '个人缴纳增值税',
+  '增值税后收入',
+  '免税费用',
+  '应纳税所得额',
+  '代扣个税',
+  '实发劳务费',
+  '发放时间',
+  '备注'
+];
+
+const PAYROLL_LABOR_EXPORT_COL_WIDTHS = [6, 12, 14, 14, 16, 12, 14, 12, 14, 12, 20];
+
+type PayrollExportMeta = {
+  companyName: string;
+  periodLabel: string;
+  operatorDisplayName?: string;
+};
+
+function addPayrollTableSheet(
+  workbook,
+  {
+    sheetName,
+    title,
+    headers,
+    widths,
+    rows,
+    totalRow,
+    moneyColumns,
+    centerColumns,
+    redHeaderColumns = [],
+    highlightColumns,
+    operatorDisplayName
+  }: {
+    sheetName: string;
+    title: string;
+    headers: string[];
+    widths: number[];
+    rows: unknown[][];
+    totalRow: unknown[];
+    moneyColumns: number[];
+    centerColumns: number[];
+    /** 需要红色表头的列（1 开始） */
+    redHeaderColumns?: number[];
+    /** 需要高亮填充的列及颜色 */
+    highlightColumns?: Map<number, string>;
+    operatorDisplayName?: string;
+  }
+) {
+  const sheet = workbook.addWorksheet(
+    sheetName,
+    sheetCreateOptions([{ state: 'frozen', ySplit: 3 }])
+  );
+  sheet.columns = headers.map((_, i) => ({ width: widths[i] }));
+
+  const headerRowIndex = writeTitleAndUnitRows(sheet, {
+    title,
+    colCount: headers.length,
+    titleFontSize: 16
+  });
+
+  const headerRow = sheet.getRow(headerRowIndex);
+  headerRow.height = 22;
+  headerRow.values = [...headers];
+  const redHeaderSet = new Set(redHeaderColumns);
+  for (let col = 1; col <= headers.length; col += 1) {
+    applyPayrollHeaderCell(headerRow.getCell(col), {
+      red: redHeaderSet.has(col),
+      fill: highlightColumns?.get(col)
+    });
+  }
+
+  const moneySet = new Set(moneyColumns);
+  const centerSet = new Set(centerColumns);
+  const pushRow = (values: unknown[], bold = false) => {
+    const excelRow = sheet.addRow(values);
+    excelRow.height = 18;
+    excelRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      cell.border = PAYROLL_EXPORT_BORDERS;
+      if (bold) cell.font = { bold: true };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: moneySet.has(colNumber)
+          ? 'right'
+          : centerSet.has(colNumber)
+            ? 'center'
+            : 'left'
+      };
+      if (moneySet.has(colNumber)) cell.numFmt = '0.00';
+      const highlight = highlightColumns?.get(colNumber);
+      if (highlight) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: highlight } };
+      }
+    });
+  };
+
+  for (const row of rows) pushRow(row);
+  pushRow(totalRow, true);
+
+  applyTableOuterBorder(
+    sheet,
+    headerRowIndex,
+    Math.max(headerRowIndex, sheet.rowCount),
+    1,
+    headers.length
+  );
+  appendReportSignatureFooter(sheet, headers.length, operatorDisplayName || '');
+  applyPrintPageSetup(sheet, 'landscape');
+}
+
+function payrollRoundMoney(value: number) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function addPayrollSalarySheet(workbook, data: PayrollPeriodView, meta: PayrollExportMeta) {
+  const headers = PAYROLL_SALARY_EXPORT_HEADERS;
+  const colCount = headers.length;
+  const sheet = workbook.addWorksheet(
+    '工资',
+    // 冻结表头及编号、姓名列
+    sheetCreateOptions([{ state: 'frozen', xSplit: 2, ySplit: 4 }])
+  );
+  sheet.columns = headers.map((_, i) => ({ width: PAYROLL_SALARY_EXPORT_COL_WIDTHS[i] }));
+
+  const headerRowIndex = writeTitleAndUnitRows(sheet, {
+    title: `${meta.companyName} ${meta.periodLabel}工资表`,
+    colCount,
+    titleFontSize: 16
+  });
+
+  const groupRow = sheet.getRow(headerRowIndex);
+  const leafRow = sheet.getRow(headerRowIndex + 1);
+  groupRow.height = 26;
+  leafRow.height = 26;
+
+  const groupedColumns = new Set<number>();
+  for (const group of PAYROLL_SALARY_EXPORT_GROUPS) {
+    groupRow.getCell(group.start).value = group.title;
+    if (group.end > group.start) {
+      sheet.mergeCells(headerRowIndex, group.start, headerRowIndex, group.end);
+    }
+    for (let col = group.start; col <= group.end; col += 1) {
+      groupedColumns.add(col);
+    }
+  }
+
+  for (let col = 1; col <= colCount; col += 1) {
+    if (groupedColumns.has(col)) {
+      leafRow.getCell(col).value = headers[col - 1];
+    } else {
+      groupRow.getCell(col).value = headers[col - 1];
+      sheet.mergeCells(headerRowIndex, col, headerRowIndex + 1, col);
+    }
+  }
+
+  for (let row = headerRowIndex; row <= headerRowIndex + 1; row += 1) {
+    for (let col = 1; col <= colCount; col += 1) {
+      applyPayrollHeaderCell(sheet.getCell(row, col), {
+        // 仅税前工资、实发工资使用红字
+        red: col === 13 || col === 18,
+        fill: PAYROLL_SALARY_HIGHLIGHT_COLUMNS.get(col)
+      });
+    }
+  }
+
+  const rows = (data.salaryRowsCalculated || [])
+    .filter((row) => String(row.name || '').trim())
+    .map((row, index) => {
+      const baseSalary = Number(row.baseSalary) || 0;
+      const housingAllowance = Number(row.allowance) || 0;
+      const transportAllowance = Number(row.subsidy) || 0;
+      const performanceBonus = Number(row.performanceBonus) || 0;
+      const absenceDeduction = Number(row.absenceDeduction) || 0;
+      const otherDeduction = Number(row.otherDeduction) || 0;
+      const grossTotal = payrollRoundMoney(
+        baseSalary + housingAllowance + transportAllowance + performanceBonus
+      );
+      const deductionTotal = payrollRoundMoney(absenceDeduction + otherDeduction);
+      const preTaxSalary = payrollRoundMoney(grossTotal - deductionTotal);
+      const specialAdditional = payrollRoundMoney(
+        (Number(row.childEducation) || 0) +
+          (Number(row.housingLoan) || 0) +
+          (Number(row.housingRent) || 0) +
+          (Number(row.elderlySupport) || 0) +
+          (Number(row.continuingEducation) || 0) +
+          (Number(row.infantCare) || 0)
+      );
+      const personalHousingFund = Number(row.housingFund) || 0;
+      const personalSocialSecurity = payrollRoundMoney(
+        (Number(row.pension) || 0) +
+          (Number(row.medical) || 0) +
+          (Number(row.unemployment) || 0) +
+          (Number(row.workInjury) || 0) +
+          (Number(row.maternityInsurance) || 0)
+      );
+      const tax = Number(row.withheldTax) || 0;
+      const netSalary = payrollRoundMoney(
+        preTaxSalary - personalHousingFund - personalSocialSecurity - tax
+      );
+
+      return [
+        index + 1,
+        row.name,
+        baseSalary,
+        housingAllowance,
+        transportAllowance,
+        performanceBonus,
+        0, // 全勤
+        0, // 提成
+        grossTotal,
+        absenceDeduction,
+        otherDeduction,
+        deductionTotal,
+        preTaxSalary,
+        specialAdditional,
+        personalHousingFund,
+        personalSocialSecurity,
+        tax,
+        netSalary,
+        row.paymentDate || ''
+      ];
+    });
+
+  const pushRow = (values: unknown[], bold = false) => {
+    const excelRow = sheet.addRow(values);
+    excelRow.height = 22;
+    for (let col = 1; col <= colCount; col += 1) {
+      const cell = excelRow.getCell(col);
+      cell.font = { size: 11, bold };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: col <= 2 || col === colCount ? 'center' : 'right'
+      };
+      cell.border = PAYROLL_EXPORT_BORDERS;
+      if (col >= 3 && col < colCount) cell.numFmt = '0.00';
+      const highlight = PAYROLL_SALARY_HIGHLIGHT_COLUMNS.get(col);
+      if (highlight) {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: highlight }
+        };
+      }
+    }
+  };
+
+  for (const row of rows) pushRow(row);
+
+  const totalRow = Array.from({ length: colCount }, (_, index) => {
+    const col = index + 1;
+    if (col === 1) return '合计';
+    if (col === 2 || col === colCount) return '';
+    return payrollRoundMoney(
+      rows.reduce((sum, row) => sum + (Number(row[index]) || 0), 0)
+    );
+  });
+  pushRow(totalRow, true);
+
+  applyTableOuterBorder(
+    sheet,
+    headerRowIndex,
+    Math.max(headerRowIndex, sheet.rowCount),
+    1,
+    colCount
+  );
+  applyPrintPageSetup(sheet, 'landscape');
+}
+
+function addPayrollLaborSheet(workbook, data: PayrollPeriodView, meta: PayrollExportMeta) {
+  const rows = (data.laborRowsCalculated || [])
+    .filter((row) => String(row.name || '').trim())
+    .map((row, index) => [
+      index + 1,
+      row.name,
+      Number(row.grossAmount) || 0,
+      Number(row.personalVat) || 0,
+      Number(row.incomeAfterVat) || 0,
+      Number(row.taxExemptExpense) || 0,
+      Number(row.taxableIncome) || 0,
+      Number(row.withheldTax) || 0,
+      Number(row.netAmount) || 0,
+      row.paymentDate || '',
+      row.remark || ''
+    ]);
+
+  const totals = data.laborTotals;
+  addPayrollTableSheet(workbook, {
+    sheetName: '劳务',
+    title: `${meta.companyName} ${meta.periodLabel} 劳务费明细表`,
+    headers: PAYROLL_LABOR_EXPORT_HEADERS,
+    widths: PAYROLL_LABOR_EXPORT_COL_WIDTHS,
+    rows,
+    totalRow: [
+      '',
+      '合计',
+      Number(totals.grossAmount) || 0,
+      Number(totals.personalVat) || 0,
+      Number(totals.incomeAfterVat) || 0,
+      Number(totals.taxExemptExpense) || 0,
+      Number(totals.taxableIncome) || 0,
+      Number(totals.withheldTax) || 0,
+      Number(totals.netAmount) || 0,
+      '',
+      ''
+    ],
+    moneyColumns: Array.from({ length: 7 }, (_, i) => i + 3),
+    centerColumns: [1, 10],
+    redHeaderColumns: [3, 9],
+    highlightColumns: new Map([
+      [3, 'FFFFFF00'],
+      [9, 'FFFFFF00']
+    ]),
+    operatorDisplayName: meta.operatorDisplayName
+  });
+}
+
+/** 导出工资表详情：工资、劳务两个工作表，可直接作为记账凭证附件 */
+async function exportPayrollSheetWorkbook(data: PayrollPeriodView) {
+  const salaryCount = (data.salaryRowsCalculated || []).filter((row) =>
+    String(row.name || '').trim()
+  ).length;
+  const laborCount = (data.laborRowsCalculated || []).filter((row) =>
+    String(row.name || '').trim()
+  ).length;
+  if (!salaryCount && !laborCount) {
+    throw new Error('无数据可导出');
+  }
+
+  const workbook = await createWorkbook();
+  const company = await getCompanyInfo();
+  const companyName = String(company?.name || '').trim() || '未设置公司名称';
+  const [year, month] = String(data.periodKey || '').split('-');
+  const periodLabel =
+    year && month ? `${year}年${month}月` : String(data.periodKey || '');
+  const meta: PayrollExportMeta = {
+    companyName,
+    periodLabel,
+    operatorDisplayName: getCurrentOperatorNickname()
+  };
+
+  addPayrollSalarySheet(workbook, data, meta);
+  addPayrollLaborSheet(workbook, data, meta);
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safePeriod = String(data.periodKey || '').replace(/[\\/:*?"<>|]/g, '_');
+  downloadBinaryBlob(await workbookToBlob(workbook), `工资表_${safePeriod}_${stamp}.xlsx`);
+  return { salaryCount, laborCount };
+}
+
 async function vouchersToExcelBlob(vouchers) {
   const workbook = await createWorkbook();
   const company = await getCompanyInfo();
@@ -971,14 +1392,23 @@ function renderPrintVoucher(voucher, company, attachments) {
     ? `<div style="margin-top:8px;font-size:12px">普票增值税减免结转 · ${formatStoredTaxExemptionPeriod(voucher)}</div>`
     : '';
 
+  // 空值及系统生成的数值 0 留空；手工录入的 0 显示为 0.00
+  const autoGenerated = Boolean(
+    voucher?.isProfitLossClosing || voucher?.isTaxExemptionCarryForward
+  );
+  const formatEntryAmount = (value) => {
+    if (!hasVoucherAmount(value, { numericZeroHasValue: !autoGenerated })) return '';
+    return parseFloat(String(value)).toFixed(2);
+  };
+
   const entriesHtml = voucher.entries
     .map(
       (e) => `
       <tr>
         <td>${escapeHtml(e.summary)}</td>
         <td>${escapeHtml(e.accountCode)} ${escapeHtml(e.accountName)}</td>
-        <td class="amount">${e.debit ? parseFloat(e.debit).toFixed(2) : ''}</td>
-        <td class="amount">${e.credit ? parseFloat(e.credit).toFixed(2) : ''}</td>
+        <td class="amount">${formatEntryAmount(e.debit)}</td>
+        <td class="amount">${formatEntryAmount(e.credit)}</td>
       </tr>
     `
     )
@@ -1325,6 +1755,7 @@ export const ExportUtil = {
   balanceSheetToCSV,
   exportVouchersPackage,
   exportFinancialReportsWorkbook,
+  exportPayrollSheetWorkbook,
   downloadVoucherAttachments,
   renderPrintVoucher,
   printVoucher

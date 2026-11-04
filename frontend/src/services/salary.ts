@@ -97,12 +97,19 @@ export const PAYROLL_PAYMENT_LINK_TYPES: PayrollVoucherLinkType[] = [
   'other'
 ];
 
+/** 工资/劳务发放凭证；关联后发放时间和备注也不再允许修改 */
+export const PAYROLL_PAYOUT_LINK_TYPES: PayrollVoucherLinkType[] = ['payment', 'laborPayment'];
+
 export function isPayrollAccrualLinkType(linkType: PayrollVoucherLinkType) {
   return PAYROLL_ACCRUAL_LINK_TYPES.includes(linkType);
 }
 
 export function isPayrollPaymentLinkType(linkType: PayrollVoucherLinkType) {
   return PAYROLL_PAYMENT_LINK_TYPES.includes(linkType);
+}
+
+export function isPayrollPayoutLinkType(linkType: PayrollVoucherLinkType) {
+  return PAYROLL_PAYOUT_LINK_TYPES.includes(linkType);
 }
 
 export function resolvePayrollVoucherShortLabel(link: Pick<PayrollVoucherLink, 'linkType' | 'customLabel'>) {
@@ -1093,6 +1100,53 @@ export function calcSalaryTotals(
   return sumSalaryRows(calcSalaryRowsWithYtdMap(store, periodKey, rows, ytdPriorMap));
 }
 
+/** 已关联凭证时用于判断工资行是否被修改（排除自动计算字段） */
+function salaryRowLockSnapshot(row: SalaryPayrollRow, includePayout: boolean) {
+  const r = normalizeSalaryRow(row);
+  return {
+    id: r.id,
+    salaryMonth: r.salaryMonth,
+    staffId: r.staffId ?? '',
+    name: r.name,
+    departmentId: r.departmentId ?? '',
+    idNumber: r.idNumber ?? '',
+    salaryType: r.salaryType ?? '',
+    incomeItem: r.incomeItem ?? '',
+    baseSalary: r.baseSalary,
+    allowance: r.allowance,
+    performanceBonus: r.performanceBonus,
+    subsidy: r.subsidy,
+    absenceDeduction: r.absenceDeduction,
+    pension: r.pension,
+    medical: r.medical,
+    unemployment: r.unemployment,
+    workInjury: r.workInjury,
+    maternityInsurance: r.maternityInsurance,
+    housingFund: r.housingFund,
+    otherDeduction: r.otherDeduction,
+    childEducation: r.childEducation,
+    housingLoan: r.housingLoan,
+    housingRent: r.housingRent,
+    elderlySupport: r.elderlySupport,
+    continuingEducation: r.continuingEducation,
+    infantCare: r.infantCare,
+    ...(includePayout ? { paymentDate: r.paymentDate ?? '' } : {})
+  };
+}
+
+/** 已关联凭证时用于判断劳务行是否被修改（排除自动计算字段） */
+function laborRowLockSnapshot(row: LaborLedgerRow, includePayout: boolean) {
+  const r = normalizeLaborRow(row);
+  return {
+    id: r.id,
+    salaryMonth: r.salaryMonth,
+    name: r.name,
+    grossAmount: r.grossAmount,
+    personalVat: r.personalVat,
+    ...(includePayout ? { paymentDate: r.paymentDate ?? '', remark: r.remark ?? '' } : {})
+  };
+}
+
 export const Salary = {
   async getPeriod(periodKey: string): Promise<PayrollPeriodView> {
     const store = await readStore();
@@ -1157,12 +1211,23 @@ export const Salary = {
     const store = await readStore();
     const existing = store[data.periodKey];
     if (existing && hasPayrollVoucherLinks(existing)) {
-      const existingSalary = JSON.stringify(existing.salaryRows.map(normalizeSalaryRow));
-      const nextSalary = JSON.stringify(data.salaryRows.map(normalizeSalaryRow));
-      const existingLabor = JSON.stringify(
-        (existing.laborRows || []).map((row) => normalizeLaborRow(row))
+      // 只有关联工资/劳务发放凭证后才完全锁定；其余关联仍允许修改发放时间和备注
+      const payoutLinked = existing.voucherLinks.some((link) =>
+        isPayrollPayoutLinkType(link.linkType)
       );
-      const nextLabor = JSON.stringify((data.laborRows || []).map((row) => normalizeLaborRow(row)));
+      const includePayout = payoutLinked;
+      const existingSalary = JSON.stringify(
+        existing.salaryRows.map((row) => salaryRowLockSnapshot(row, includePayout))
+      );
+      const nextSalary = JSON.stringify(
+        data.salaryRows.map((row) => salaryRowLockSnapshot(row, includePayout))
+      );
+      const existingLabor = JSON.stringify(
+        (existing.laborRows || []).map((row) => laborRowLockSnapshot(row, includePayout))
+      );
+      const nextLabor = JSON.stringify(
+        (data.laborRows || []).map((row) => laborRowLockSnapshot(row, includePayout))
+      );
       if (existingSalary !== nextSalary || existingLabor !== nextLabor) {
         throw new Error(PAYROLL_EDIT_BLOCKED_BY_VOUCHER_MESSAGE);
       }

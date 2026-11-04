@@ -38,7 +38,7 @@ export default function AmountGrid({
   useEffect(() => {
     if (!focused && !calcOpen) {
       const n = parseFloat(String(value));
-      setEditText(Number.isFinite(n) && n !== 0 ? String(n) : '');
+      setEditText(Number.isFinite(n) ? String(n) : '');
     }
   }, [value, focused, calcOpen]);
 
@@ -58,7 +58,7 @@ export default function AmountGrid({
       return;
     }
     const n = parseFloat(trimmed);
-    if (!Number.isFinite(n) || n === 0) {
+    if (!Number.isFinite(n)) {
       onChange?.('');
       return;
     }
@@ -89,7 +89,7 @@ export default function AmountGrid({
   };
 
   const applyCalculator = (result: number) => {
-    if (!Number.isFinite(result) || result === 0) {
+    if (!Number.isFinite(result)) {
       setEditText('');
       onChange?.('');
     } else {
