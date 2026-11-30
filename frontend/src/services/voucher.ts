@@ -631,6 +631,31 @@ async function unapproveMany(ids: string[]) {
   return result;
 }
 
+/** 单张审核：草稿 → 已审核（走批量接口，后端校验审核权限） */
+async function approve(id) {
+  const voucher = await ErpApi.get('vouchers', id);
+  if (!voucher) throw new Error('凭证不存在');
+  assertCarryForwardMutable(voucher);
+  await assertVoucherDateMutable(voucher.date);
+  if (voucher.status === STATUS.LOCKED) {
+    throw new Error('已结账的凭证不可审核');
+  }
+  if (voucher.status !== STATUS.DRAFT) {
+    throw new Error('仅草稿凭证可审核');
+  }
+  if (voucher.approvalLocked) {
+    throw new Error(APPROVAL_LOCKED_TIP);
+  }
+
+  const batch = await ErpApi.vouchersBatch({ action: 'approve', ids: [id] });
+  if (!batch.approved) {
+    const failure = batch.failed[0];
+    throw new Error(failure?.message || '审核失败');
+  }
+  await ErpApi.addAuditLog('审核', '凭证', formatVoucherAuditDetail(voucher));
+  return ErpApi.get('vouchers', id);
+}
+
 /** 单张反审核：已审核 → 草稿 */
 async function unapprove(id) {
   const voucher = await ErpApi.get('vouchers', id);
@@ -1524,6 +1549,7 @@ export const Voucher = {
   unlockManyInQuarter,
   lockApproval,
   unlockApproval,
+  approve,
   approveMany,
   unapprove,
   unapproveMany,

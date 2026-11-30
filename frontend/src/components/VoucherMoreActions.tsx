@@ -5,6 +5,7 @@ import { useVoucherPageNavigation } from '../hooks/useVoucherPageNavigation';
 import { Voucher } from '../services/voucher';
 import { confirmWarning } from '../utils/confirmAction';
 import { useApp } from '../context/AppContext';
+import { useAuth } from '../context/AuthContext';
 import { isCarryForwardVoucher } from '../utils/carryForwardVoucher';
 import {
   buildMoveMonthOptions,
@@ -19,6 +20,7 @@ export default function VoucherMoreActions({ voucher }) {
   const { openVoucherEdit, openNewVoucher } = useVoucherPageNavigation();
   const { message, modal } = App.useApp();
   const { refresh } = useApp();
+  const { can } = useAuth();
   const [reorderOpen, setReorderOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveMonth, setMoveMonth] = useState('');
@@ -33,6 +35,8 @@ export default function VoucherMoreActions({ voucher }) {
   const locked = voucher.status === Voucher.STATUS.LOCKED;
   const approvalLocked = Boolean(voucher.approvalLocked);
   const canToggleApprovalLock = voucher.status === Voucher.STATUS.DRAFT;
+  const isDraft = voucher.status === Voucher.STATUS.DRAFT;
+  const canApprove = can('voucher.approve');
   const carryForward = isCarryForwardVoucher(voucher);
 
   const moveMonthOptions = useMemo(
@@ -69,6 +73,23 @@ export default function VoucherMoreActions({ voucher }) {
         }
       }
     });
+  };
+
+  const handleApprove = async () => {
+    if (!isDraft) return;
+    const ok = await confirmWarning(modal, {
+      title: '审核',
+      content: `确定审核通过凭证 ${voucher.voucherNo}？审核后不可直接编辑，需先反审核。`,
+      okText: '审核'
+    });
+    if (!ok) return;
+    try {
+      await Voucher.approve(voucher.id);
+      message.success('凭证已审核');
+      notifyDataChanged();
+    } catch (err) {
+      message.error((err as Error).message || '审核失败');
+    }
   };
 
   const handleUnapprove = async () => {
@@ -245,9 +266,9 @@ export default function VoucherMoreActions({ voucher }) {
       disabled: !canToggleApprovalLock
     },
     {
-      key: 'unapprove',
-      label: '反审核',
-      disabled: voucher.status !== Voucher.STATUS.APPROVED
+      key: 'approve-toggle',
+      label: isDraft ? '审核' : '反审核',
+      disabled: !canApprove || locked
     },
     {
       key: 'reverse',
@@ -287,7 +308,13 @@ export default function VoucherMoreActions({ voucher }) {
 
   const onMenuClick = ({ key }) => {
     if (key === 'toggle-approval-lock') handleToggleApprovalLock();
-    if (key === 'unapprove') handleUnapprove();
+    if (key === 'approve-toggle') {
+      if (isDraft) {
+        handleApprove();
+      } else {
+        handleUnapprove();
+      }
+    }
     if (key === 'reverse') handleReverse();
     if (key === 'move-backward') openMove();
     if (key === 'reorder') openReorder();

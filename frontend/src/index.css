@@ -743,32 +743,6 @@ body,
   white-space: nowrap;
 }
 
-.topbar__privacy-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  margin: 0;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: #94a3b8;
-  cursor: pointer;
-  font-size: 15px;
-  line-height: 1;
-  transition: color 0.2s ease, background 0.2s ease;
-}
-
-.topbar__privacy-toggle:hover,
-.topbar__privacy-toggle:focus-visible {
-  color: #1677ff;
-  background: rgba(22, 119, 255, 0.08);
-  outline: none;
-}
-
 .topbar__actions {
   display: flex;
   align-items: center;
