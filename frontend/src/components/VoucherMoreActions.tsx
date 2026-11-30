@@ -1,11 +1,17 @@
-import { useState } from 'react';
-import { Button, Dropdown, Modal, InputNumber, Space, Typography, App, Tooltip } from 'antd';
+import { useMemo, useState } from 'react';
+import { Button, Dropdown, Modal, InputNumber, Select, Space, Typography, App, Tooltip } from 'antd';
 import { MoreOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { useVoucherPageNavigation } from '../hooks/useVoucherPageNavigation';
 import { Voucher } from '../services/voucher';
 import { confirmWarning } from '../utils/confirmAction';
 import { useApp } from '../context/AppContext';
 import { isCarryForwardVoucher } from '../utils/carryForwardVoucher';
+import {
+  buildMoveMonthOptions,
+  buildMoveTargetOptions,
+  getVoucherMonth,
+  MOVE_TARGET_FIRST
+} from '../utils/voucherMove';
 
 const { Text } = Typography;
 
@@ -14,6 +20,11 @@ export default function VoucherMoreActions({ voucher }) {
   const { message, modal } = App.useApp();
   const { refresh } = useApp();
   const [reorderOpen, setReorderOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveMonth, setMoveMonth] = useState('');
+  const [moveBefore, setMoveBefore] = useState(null);
+  const [moveVouchers, setMoveVouchers] = useState([]);
+  const [moveLoadingTargets, setMoveLoadingTargets] = useState(false);
   const [insertOpen, setInsertOpen] = useState(false);
   const [targetNumber, setTargetNumber] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -23,6 +34,15 @@ export default function VoucherMoreActions({ voucher }) {
   const approvalLocked = Boolean(voucher.approvalLocked);
   const canToggleApprovalLock = voucher.status === Voucher.STATUS.DRAFT;
   const carryForward = isCarryForwardVoucher(voucher);
+
+  const moveMonthOptions = useMemo(
+    () => (moveOpen ? buildMoveMonthOptions(moveVouchers, voucher) : []),
+    [moveOpen, moveVouchers, voucher]
+  );
+  const moveTargetOptions = useMemo(
+    () => (moveOpen ? buildMoveTargetOptions(moveVouchers, voucher, moveMonth) : []),
+    [moveOpen, moveVouchers, voucher, moveMonth]
+  );
 
   if (carryForward) {
     return null;
@@ -115,6 +135,36 @@ export default function VoucherMoreActions({ voucher }) {
     }
   };
 
+  const handleMoveBackward = async () => {
+    if (!moveBefore) {
+      message.warning('请选择目标凭证');
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await Voucher.moveBackward(voucher.id, {
+        month: moveMonth,
+        beforeNumber: moveBefore
+      });
+      if (result.changed) {
+        message.success(
+          `已向后移动，当前字号 ${result.voucher.voucherNo}，日期 ${result.voucher.date}`
+        );
+      } else {
+        message.info('凭证已在目标位置，无需移动');
+      }
+      setMoveOpen(false);
+      setMoveMonth('');
+      setMoveBefore(null);
+      setMoveVouchers([]);
+      await notifyDataChanged();
+    } catch (err) {
+      message.error(err.message || '向后移动失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleInsert = async () => {
     if (!targetNumber || targetNumber < 1) {
       message.warning('请输入有效的凭证号');
@@ -136,6 +186,46 @@ export default function VoucherMoreActions({ voucher }) {
     } finally {
       setLoading(false);
     }
+  };
+
+  const openMove = async () => {
+    const month = getVoucherMonth(voucher.date);
+    setMoveMonth(month);
+    setMoveBefore(null);
+    setMoveOpen(true);
+    setMoveLoadingTargets(true);
+    try {
+      const all = await Voucher.getAll();
+      setMoveVouchers(all);
+      // 默认当前月；本月没有更靠后的凭证时，默认下一个月
+      let chosenMonth = month;
+      let targets = buildMoveTargetOptions(all, voucher, month);
+      if (!targets.length) {
+        const nextMonth = buildMoveMonthOptions(all, voucher).find(
+          (option) => option.value > month
+        );
+        if (nextMonth) {
+          chosenMonth = nextMonth.value;
+          targets = buildMoveTargetOptions(all, voucher, chosenMonth);
+        }
+      }
+      setMoveMonth(chosenMonth);
+      setMoveBefore(
+        targets.length === 1 && targets[0].value === MOVE_TARGET_FIRST ? MOVE_TARGET_FIRST : null
+      );
+    } catch (err) {
+      message.error(err.message || '加载可选凭证失败');
+    } finally {
+      setMoveLoadingTargets(false);
+    }
+  };
+
+  const handleMoveMonthChange = (month) => {
+    setMoveMonth(month);
+    const targets = buildMoveTargetOptions(moveVouchers, voucher, month);
+    setMoveBefore(
+      targets.length === 1 && targets[0].value === MOVE_TARGET_FIRST ? MOVE_TARGET_FIRST : null
+    );
   };
 
   const openReorder = () => {
@@ -164,6 +254,18 @@ export default function VoucherMoreActions({ voucher }) {
       label: '冲销',
       disabled: locked
     },
+    {
+      key: 'move-backward',
+      disabled: locked,
+      label: (
+        <Space size={4}>
+          向后移动
+          <Tooltip title="选择目标年月和该月凭证，将凭证移到该凭证之前（可跨月）。凭证号和日期一并更新。">
+            <QuestionCircleOutlined className="voucher-more-actions__help" />
+          </Tooltip>
+        </Space>
+      )
+    },
     // {
     //   key: 'reorder',
     //   label: '调整顺序',
@@ -187,6 +289,7 @@ export default function VoucherMoreActions({ voucher }) {
     if (key === 'toggle-approval-lock') handleToggleApprovalLock();
     if (key === 'unapprove') handleUnapprove();
     if (key === 'reverse') handleReverse();
+    if (key === 'move-backward') openMove();
     if (key === 'reorder') openReorder();
     if (key === 'insert') openInsert();
   };
@@ -200,6 +303,60 @@ export default function VoucherMoreActions({ voucher }) {
       >
         <Button type="text" size="small" icon={<MoreOutlined />} title="更多" />
       </Dropdown>
+
+      <Modal
+        title="向后移动"
+        open={moveOpen}
+        okText="移动"
+        cancelText="取消"
+        confirmLoading={loading}
+        okButtonProps={{ disabled: !moveBefore }}
+        onOk={handleMoveBackward}
+        onCancel={() => {
+          setMoveOpen(false);
+          setMoveMonth('');
+          setMoveBefore(null);
+        }}
+        destroyOnHidden
+      >
+        <div className="voucher-more-actions__move-line">
+          将 <Text strong>{voucher.voucherNo}</Text>（{voucher.date}）向后移动到：
+        </div>
+        <div className="voucher-more-actions__move-field">
+          <span className="voucher-more-actions__move-label">目标年月</span>
+          <Select
+            value={moveMonth || undefined}
+            options={moveMonthOptions}
+            onChange={handleMoveMonthChange}
+            loading={moveLoadingTargets}
+            placeholder="请选择年月"
+            popupMatchSelectWidth={false}
+            className="voucher-more-actions__move-select"
+          />
+        </div>
+        <div className="voucher-more-actions__move-field">
+          <span className="voucher-more-actions__move-label">目标凭证</span>
+          <Select
+            value={moveBefore ?? undefined}
+            options={moveTargetOptions}
+            onChange={setMoveBefore}
+            loading={moveLoadingTargets}
+            disabled={!moveTargetOptions.length}
+            placeholder={
+              moveLoadingTargets
+                ? '加载中…'
+                : moveMonth === getVoucherMonth(voucher.date)
+                  ? '本月没有更靠后的凭证'
+                  : '请选择目标凭证'
+            }
+            popupMatchSelectWidth={false}
+            className="voucher-more-actions__move-select"
+          />
+        </div>
+        <Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
+          凭证将移到所选凭证之前并重排字号、更新日期；选「移到最后」则排到该月末尾。目标月暂无凭证时会作为该月第一张。
+        </Text>
+      </Modal>
 
       <Modal
         title="调整顺序"

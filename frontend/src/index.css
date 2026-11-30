@@ -2731,6 +2731,27 @@ body,
   margin: 0 6px;
 }
 
+.voucher-more-actions__move-line {
+  margin-bottom: 16px;
+}
+
+.voucher-more-actions__move-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.voucher-more-actions__move-label {
+  flex: 0 0 64px;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.voucher-more-actions__move-select {
+  flex: 1;
+  min-width: 0;
+}
+
 .voucher-more-actions__help {
   color: rgba(0, 0, 0, 0.45);
   font-size: 12px;

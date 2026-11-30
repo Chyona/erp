@@ -35,6 +35,7 @@ import {
 } from '../utils/invoiceNumberExtract';
 import { recognizeInvoiceNumbersFromFile } from './invoiceNumberRecognition';
 import { applyVoucherFilters, compareVouchersDesc } from '../utils/voucherListFilter';
+import { MOVE_TARGET_END, MOVE_TARGET_FIRST } from '../utils/voucherMove';
 import type {
   Attachment,
   LedgerResult,
@@ -1129,6 +1130,200 @@ async function reorder(voucherId, beforeNumber) {
   return { changed: true, voucher: updated };
 }
 
+/** 向后移动：
+ *  - 不传 options：本月内向后移动一位；已是本月最后一张时仅日期参考上一张；
+ *  - options.month + options.beforeNumber：移到目标年月的指定凭证之前；
+ *    beforeNumber 为 MOVE_TARGET_END 时移到该月最后，MOVE_TARGET_FIRST 时作为该月第一张。
+ *  被移动凭证的日期取新位置前一张凭证的日期；移入空月份时取该月 1 号；
+ *  其余凭证日期不变，来源月/目标月凭证号按新顺序重排。
+ */
+async function moveBackward(
+  voucherId,
+  options: { month?: string; beforeNumber?: number | string } = {}
+) {
+  const source = await ErpApi.get('vouchers', voucherId);
+  if (!source) throw new Error('凭证不存在');
+  assertCarryForwardMutable(source);
+  await assertVoucherDateMutable(source.date);
+  if (source.status === STATUS.LOCKED) {
+    throw new Error('已结账的凭证不可向后移动');
+  }
+
+  const sourceMonth = getYearMonth(source.date);
+  const sourceVouchers = await getPeriodVouchers(source.voucherType, sourceMonth);
+  const index = sourceVouchers.findIndex((v) => v.id === voucherId);
+  if (index < 0) throw new Error('凭证不在当前会计期间内');
+
+  const targetMonth = String(options.month || sourceMonth).trim() || sourceMonth;
+  if (!/^\d{4}-\d{2}$/.test(targetMonth)) throw new Error('目标年月无效');
+  if (targetMonth < sourceMonth) {
+    throw new Error('只能向后移动，目标月份不能早于当前月份');
+  }
+  const crossMonth = targetMonth !== sourceMonth;
+
+  const rawBefore = options.beforeNumber;
+  const beforeIsEnd = rawBefore === MOVE_TARGET_END;
+  const beforeIsFirst = rawBefore === MOVE_TARGET_FIRST;
+  const targetNum =
+    beforeIsEnd || beforeIsFirst || rawBefore == null || rawBefore === ''
+      ? 0
+      : parseVoucherNum(rawBefore);
+  if (!beforeIsEnd && !beforeIsFirst && rawBefore != null && rawBefore !== '' && !targetNum) {
+    throw new Error('请选择目标凭证');
+  }
+
+  const oldVoucherNo = source.voucherNo;
+  const oldDate = source.date;
+  const sourceRest = sourceVouchers.filter((v) => v.id !== voucherId);
+  const lastSource = sourceVouchers[sourceVouchers.length - 1];
+
+  // destVouchers：目标月凭证（不含被移动凭证），insertPos 为其插入下标
+  let destVouchers = sourceRest;
+  let insertPos = -1;
+  let newDate = '';
+  let referenceLabel = '';
+
+  if (!crossMonth) {
+    if (rawBefore == null || rawBefore === '') {
+      // 未指定目标：本月向后移动一位
+      if (index < sourceVouchers.length - 1) {
+        const next = sourceVouchers[index + 1];
+        newDate = next.date;
+        referenceLabel = `参考后一张 ${next.voucherNo}（${newDate}）`;
+        insertPos = index + 1;
+      } else {
+        const previous = sourceVouchers[index - 1];
+        if (!previous) throw new Error('本月没有其他凭证可供参考，无法向后移动');
+        newDate = previous.date;
+        referenceLabel = `已是本月最后一张，参考前一张 ${previous.voucherNo}`;
+        insertPos = sourceRest.length;
+      }
+    } else if (beforeIsEnd) {
+      newDate = lastSource.date;
+      referenceLabel = `移到最后，参考原最后一张 ${lastSource.voucherNo}（${newDate}）`;
+      insertPos = sourceRest.length;
+    } else if (beforeIsFirst) {
+      throw new Error('本月内不能移到最前，请选择其他月份');
+    } else {
+      const targetIndex = sourceVouchers.findIndex(
+        (v, i) => i > index && parseVoucherNum(v.voucherNumber) === targetNum
+      );
+      if (targetIndex >= 0) {
+        const previous = sourceVouchers[targetIndex - 1];
+        newDate = previous.date;
+        referenceLabel = `目标前一张 ${previous.voucherNo}（${newDate}）`;
+        insertPos = targetIndex - 1;
+      } else if (targetNum > parseVoucherNum(lastSource.voucherNumber)) {
+        newDate = lastSource.date;
+        referenceLabel = `移到最后，参考原最后一张 ${lastSource.voucherNo}（${newDate}）`;
+        insertPos = sourceRest.length;
+      } else {
+        throw new Error('只能向后移动，请选择当前凭证之后的凭证');
+      }
+    }
+  } else {
+    destVouchers = await getPeriodVouchers(source.voucherType, targetMonth);
+
+    if (!destVouchers.length) {
+      // 目标月暂无凭证：作为该月第一张
+      newDate = `${targetMonth}-01`;
+      referenceLabel = `移入 ${targetMonth}，成为该月第一张`;
+      insertPos = 0;
+    } else if (beforeIsFirst) {
+      const first = destVouchers[0];
+      newDate = first.date;
+      referenceLabel = `移入 ${targetMonth}，参考该月第一张 ${first.voucherNo}（${newDate}）`;
+      insertPos = 0;
+    } else if (beforeIsEnd || rawBefore == null || rawBefore === '') {
+      const lastTarget = destVouchers[destVouchers.length - 1];
+      newDate = lastTarget.date;
+      referenceLabel = `移入 ${targetMonth} 末尾，参考 ${lastTarget.voucherNo}（${newDate}）`;
+      insertPos = destVouchers.length;
+    } else {
+      const firstNum = parseVoucherNum(destVouchers[0].voucherNumber);
+      const lastNum = parseVoucherNum(destVouchers[destVouchers.length - 1].voucherNumber);
+      const targetIndex = destVouchers.findIndex(
+        (v) => parseVoucherNum(v.voucherNumber) === targetNum
+      );
+      if (targetIndex > 0) {
+        const previous = destVouchers[targetIndex - 1];
+        newDate = previous.date;
+        referenceLabel = `移入 ${targetMonth}，参考目标前一张 ${previous.voucherNo}（${newDate}）`;
+        insertPos = targetIndex;
+      } else if (targetIndex === 0 || targetNum < firstNum) {
+        const first = destVouchers[0];
+        newDate = first.date;
+        referenceLabel = `移入 ${targetMonth}，参考该月第一张 ${first.voucherNo}（${newDate}）`;
+        insertPos = 0;
+      } else if (targetNum > lastNum) {
+        const lastTarget = destVouchers[destVouchers.length - 1];
+        newDate = lastTarget.date;
+        referenceLabel = `移入 ${targetMonth} 末尾，参考 ${lastTarget.voucherNo}（${newDate}）`;
+        insertPos = destVouchers.length;
+      } else {
+        throw new Error('目标月份中未找到该凭证号');
+      }
+    }
+  }
+
+  // 位置和日期都未变化
+  if (!crossMonth && insertPos === index && newDate === oldDate) {
+    return { changed: false, voucher: source };
+  }
+  await assertVoucherDateMutable(newDate);
+  assertVouchersUnlocked(sourceVouchers);
+  if (crossMonth) {
+    assertVouchersUnlocked(destVouchers);
+  }
+
+  source.date = newDate;
+  const sourcePad = getNumberPad(sourceVouchers);
+
+  if (!crossMonth) {
+    const reordered = [
+      ...destVouchers.slice(0, insertPos),
+      source,
+      ...destVouchers.slice(insertPos)
+    ];
+    reordered.forEach((voucher, i) => {
+      voucher.voucherNumber = formatVoucherNum(i + 1, sourcePad);
+    });
+    await persistVoucherNumbers(reordered, sourcePad);
+
+    const updated = reordered.find((v) => v.id === voucherId);
+    await ErpApi.addAuditLog(
+      '向后移动',
+      '凭证',
+      `${oldVoucherNo}（${oldDate}） → ${updated?.voucherNo || ''}（${newDate}），${referenceLabel}`
+    );
+    return { changed: true, voucher: updated };
+  }
+
+  // 跨月：来源月与目标月分别重排后一次保存
+  const destPad = getNumberPad(destVouchers);
+  const reorderedDest = [
+    ...destVouchers.slice(0, insertPos),
+    source,
+    ...destVouchers.slice(insertPos)
+  ];
+  const renumber = async (list, pad) => {
+    for (let i = 0; i < list.length; i++) {
+      await applyVoucherNumberChange(list[i], formatVoucherNum(i + 1, pad), pad);
+    }
+  };
+  await renumber(sourceRest, sourcePad);
+  await renumber(reorderedDest, destPad);
+  await ErpApi.putMany('vouchers', [...sourceRest, ...reorderedDest]);
+
+  const updated = reorderedDest.find((v) => v.id === voucherId);
+  await ErpApi.addAuditLog(
+    '向后移动',
+    '凭证',
+    `${oldVoucherNo}（${oldDate}） → ${targetMonth} ${updated?.voucherNo || ''}（${newDate}），${referenceLabel}`
+  );
+  return { changed: true, voucher: updated };
+}
+
 /** 插入凭证：在指定字号前腾出空位（其后凭证顺次后移）
  * 规则：已审核/草稿前可插入；已申报结账（locked）凭证前不可插入，且其后结账凭证不可被后移。
  */
@@ -1348,6 +1543,7 @@ export const Voucher = {
   removeAttachmentsFromVoucher,
   reverse,
   reorder,
+  moveBackward,
   prepareInsertSlot,
   updateAttachment,
   getAttachment,
