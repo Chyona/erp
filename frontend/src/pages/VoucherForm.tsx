@@ -154,6 +154,7 @@ export default function VoucherForm() {
   attachmentsRef.current = attachments;
   const [voucherNumber, setVoucherNumber] = useState('');
   const [voucherStatus, setVoucherStatus] = useState<VoucherStatus>(Voucher.STATUS.DRAFT);
+  const [approvalLocked, setApprovalLocked] = useState(false);
   const [reviewedBy, setReviewedBy] = useState('');
   const [ownerAccountId, setOwnerAccountId] = useState<number | undefined>(user?.accountId);
   const [isRedLetter, setIsRedLetter] = useState(false);
@@ -169,10 +170,17 @@ export default function VoucherForm() {
   const [carryForwardReadOnly, setCarryForwardReadOnly] = useState(false);
   const [saving, setSaving] = useState(false);
   const { loading: unapproving, run: runUnapprove } = useAsyncLoading();
+  const { loading: lockToggling, run: runToggleApprovalLock } = useAsyncLoading();
 
   const readOnly =
     user?.role === 'readonly' ||
     (isEdit && (carryForwardReadOnly || !Voucher.canEditVoucher(voucherStatus)));
+
+  const canToggleApprovalLock =
+    isEdit &&
+    voucherStatus === Voucher.STATUS.DRAFT &&
+    !carryForwardReadOnly &&
+    canMutateVoucher({ createdByAccountId: ownerAccountId, status: voucherStatus });
 
   if (!isEdit && user?.role === 'readonly') {
     return <Navigate to="/" replace />;
@@ -303,6 +311,7 @@ export default function VoucherForm() {
       setOwnerAccountId(v.createdByAccountId);
       setVoucherNumber(v.voucherNumber);
       setVoucherStatus(v.status || Voucher.STATUS.DRAFT);
+      setApprovalLocked(Boolean(v.approvalLocked));
       setCarryForwardPeriodLabel(
         v.isTaxExemptionCarryForward
           ? formatStoredTaxExemptionPeriod(v)
@@ -384,6 +393,7 @@ export default function VoucherForm() {
       attachmentsRef.current = [];
       setAttachmentPanelOpen(false);
       setVoucherStatus(Voucher.STATUS.DRAFT);
+      setApprovalLocked(false);
       setReviewedBy('');
       setIsRedLetter(false);
       setCarryForwardPeriodLabel('');
@@ -1243,16 +1253,46 @@ export default function VoucherForm() {
     });
   };
 
+  const handleToggleApprovalLock = async () => {
+    if (!editingId || voucherStatus !== Voucher.STATUS.DRAFT) return;
+    const nextLocked = !approvalLocked;
+    const voucherNo = `${VOUCHER_TYPE}-${voucherNumber}`;
+    const ok = await confirmWarning(modal, {
+      title: nextLocked ? '锁定凭证' : '解锁凭证',
+      content: nextLocked
+        ? `锁定后凭证 ${voucherNo} 将不可审核，仍可继续编辑。确定锁定？`
+        : `确定解锁凭证 ${voucherNo}？解锁后可正常审核。`,
+      okText: nextLocked ? '锁定' : '解锁'
+    });
+    if (!ok) return;
+    await runToggleApprovalLock(async () => {
+      try {
+        const updated = nextLocked
+          ? await Voucher.lockApproval(editingId)
+          : await Voucher.unlockApproval(editingId);
+        setApprovalLocked(Boolean(updated.approvalLocked));
+        message.success(nextLocked ? '凭证已锁定，不可审核' : '凭证已解锁');
+        refresh();
+      } catch (err) {
+        message.error((err as Error).message || (nextLocked ? '锁定失败' : '解锁失败'));
+      }
+    });
+  };
+
   const formActions = (
     <VoucherFormActions
       readOnly={readOnly}
       canUnapprove={isEdit && voucherStatus === Voucher.STATUS.APPROVED}
+      approvalLocked={approvalLocked}
+      canToggleApprovalLock={canToggleApprovalLock}
+      lockToggling={lockToggling}
       saving={saving}
       unapproving={unapproving}
       onSave={() => save()}
       onSaveAndNew={() => save({ continueNew: true })}
       onCancel={() => navigate('/vouchers')}
       onUnapprove={handleUnapprove}
+      onToggleApprovalLock={handleToggleApprovalLock}
       onNew={isEdit && can('voucher.create') ? handleOpenNewVoucherTab : undefined}
     />
   );
@@ -1296,6 +1336,21 @@ export default function VoucherForm() {
               type="info"
               showIcon
               message={CARRY_FORWARD_VOUCHER_READONLY_TIP}
+              style={{ marginBottom: 16 }}
+            />
+          ) : null}
+          {approvalLocked ? (
+            <Alert
+              type="warning"
+              showIcon
+              message="该凭证已锁定，不可审核；可继续编辑，解锁即可审核。"
+              action={
+                canToggleApprovalLock ? (
+                  <Button size="small" loading={lockToggling} onClick={handleToggleApprovalLock}>
+                    解锁
+                  </Button>
+                ) : undefined
+              }
               style={{ marginBottom: 16 }}
             />
           ) : null}

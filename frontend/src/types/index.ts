@@ -63,6 +63,10 @@ export interface Voucher {
   updatedAt?: string;
   approvedAt?: string;
   lockedAt?: string;
+  /** 审核锁：为 true 时禁止审核（如发票未到），仅对草稿生效；编辑保存时保留 */
+  approvalLocked?: boolean;
+  /** 审核锁加锁时间 */
+  approvalLockedAt?: string;
   /** 因季度结账标记而结账的期间键，如 2026-Q2 */
   quarterDeclaredKey?: string;
   importedAt?: string;

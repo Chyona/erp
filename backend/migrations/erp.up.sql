@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS vouchers (
     updated_at                      VARCHAR(32),
     approved_at                     VARCHAR(32),
     locked_at                       VARCHAR(32),
+    approval_locked                 BOOLEAN,
+    approval_locked_at              VARCHAR(32),
     quarter_declared_key            VARCHAR(32),
     imported_at                     VARCHAR(32),
     import_source                   VARCHAR(128)

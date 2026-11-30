@@ -107,6 +107,12 @@ function compareVouchersAsc(a, b) {
   return String(a?.voucherNo || '').localeCompare(String(b?.voucherNo || ''), 'zh-CN');
 }
 
+/** 导出状态文本：审核锁定的草稿追加「锁定」标记，避免误判为可审核。 */
+function formatVoucherExportStatus(v: { status: string; approvalLocked?: boolean }) {
+  const label = Voucher.STATUS_LABEL[v.status] || v.status;
+  return v.approvalLocked ? `${label}（锁定）` : label;
+}
+
 function buildVoucherExportRows(vouchers) {
   const rows = [];
   const sorted = [...(vouchers || [])].sort(compareVouchersAsc);
@@ -128,7 +134,7 @@ function buildVoucherExportRows(vouchers) {
         attachmentCount,
         v.invoiceNumbers || '',
         v.checksum || '',
-        Voucher.STATUS_LABEL[v.status] || v.status,
+        formatVoucherExportStatus(v),
         preparedBy,
         reviewedBy,
         v.remark || ''
@@ -157,7 +163,7 @@ function buildReportVoucherExportRows(vouchers, operatorDisplayName: string) {
         attachmentCount,
         v.invoiceNumbers || '',
         v.checksum || '',
-        Voucher.STATUS_LABEL[v.status] || v.status,
+        formatVoucherExportStatus(v),
         signer,
         signer,
         v.remark || ''

@@ -140,6 +140,8 @@ body {
   --app-table-row-alt: #f8fbff;
   --app-table-row-subtotal: #fffbf2;
   --app-table-row-total: #fff1d4;
+  --app-table-row-approval-locked: #ffe4c4;
+  --app-table-row-approval-locked-hover: #ffd6a8;
   --app-table-text: #1f2937;
   --app-table-text-muted: #64748b;
   --app-table-amount: #2563eb;
@@ -2431,6 +2433,23 @@ body,
   background: #fffbf2 !important;
 }
 
+/* 审核锁定（发票未到）凭证：整组高亮 + 左侧橙色标记 */
+.page-table-body .ant-table-bordered .ant-table-tbody>tr.voucher-grouped-table__row--approval-locked>td,
+.page-table-body .ant-table-bordered .ant-table-tbody>tr.voucher-grouped-table__row--approval-locked>td.ant-table-cell-fix-left,
+.page-table-body .ant-table-bordered .ant-table-tbody>tr.voucher-grouped-table__row--approval-locked>td.ant-table-cell-fix-right {
+  background: var(--app-table-row-approval-locked) !important;
+}
+
+.page-table-body .ant-table-bordered .ant-table-tbody>tr.voucher-grouped-table__row--approval-locked>td.ant-table-cell-fix-left-first {
+  box-shadow: inset 3px 0 0 #fa8c16 !important;
+}
+
+.page-table-body .ant-table-bordered .ant-table-tbody>tr.voucher-grouped-table__row--approval-locked.app-table-group--hover>td,
+.page-table-body .ant-table-bordered .ant-table-tbody>tr.voucher-grouped-table__row--approval-locked.app-table-group--hover>td.ant-table-cell-fix-left,
+.page-table-body .ant-table-bordered .ant-table-tbody>tr.voucher-grouped-table__row--approval-locked.app-table-group--hover>td.ant-table-cell-fix-right {
+  background: var(--app-table-row-approval-locked-hover) !important;
+}
+
 .voucher-grouped-table__row--empty>td {
   height: 100%;
   max-height: none;
@@ -2683,6 +2702,28 @@ body,
 .voucher-grouped-table__actions .ant-btn:disabled,
 .voucher-grouped-table__actions .ant-btn.ant-btn-disabled {
   color: #94a3b8 !important;
+}
+
+.voucher-grouped-table__unlock.ant-btn {
+  height: 18px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: #d46b08;
+}
+
+.voucher-grouped-table__unlock.ant-btn:not(:disabled):hover {
+  color: #ad4e00 !important;
+}
+
+.voucher-grouped-table__unlock.ant-btn .anticon {
+  font-size: 12px;
+}
+
+.voucher-grouped-table__locked-tag.ant-tag {
+  margin-inline-end: 0;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .voucher-more-actions__input {

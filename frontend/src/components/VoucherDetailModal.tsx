@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, Button, Space, App, Alert, Tooltip } from 'antd';
-import { FilePdfOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { Modal, Button, Space, App, Alert, Tooltip, Tag } from 'antd';
+import { FilePdfOutlined, LeftOutlined, LockOutlined, RightOutlined } from '@ant-design/icons';
 import { Voucher } from '../services/voucher';
 import { ExportUtil, getCompanyInfo } from '../services/export';
 import { confirmWarning } from '../utils/confirmAction';
@@ -224,6 +224,29 @@ export default function VoucherDetailModal({
     }
   };
 
+  const handleToggleApprovalLock = async () => {
+    if (!voucher || voucher.status !== Voucher.STATUS.DRAFT) return;
+    const nextLocked = !voucher.approvalLocked;
+    const ok = await confirmWarning(modal, {
+      title: nextLocked ? '锁定凭证' : '解锁凭证',
+      content: nextLocked
+        ? `锁定后凭证 ${voucher.voucherNo} 将不可审核，草稿仍可编辑。确定锁定？`
+        : `确定解锁凭证 ${voucher.voucherNo}？解锁后可正常审核。`,
+      okText: nextLocked ? '锁定' : '解锁'
+    });
+    if (!ok) return;
+    try {
+      const updated = nextLocked
+        ? await Voucher.lockApproval(voucher.id)
+        : await Voucher.unlockApproval(voucher.id);
+      message.success(nextLocked ? '凭证已锁定，不可审核' : '凭证已解锁');
+      setVoucher(updated);
+      refresh();
+    } catch (err) {
+      message.error((err as Error).message || (nextLocked ? '锁定失败' : '解锁失败'));
+    }
+  };
+
   const handleUnapprove = async () => {
     if (!voucher || voucher.status !== Voucher.STATUS.APPROVED) return;
     const ok = await confirmWarning(modal, {
@@ -250,6 +273,11 @@ export default function VoucherDetailModal({
         title={
           <Space size={8}>
             <span>{voucher ? `凭证 ${voucher.voucherNo}` : '凭证详情'}</span>
+            {voucher?.approvalLocked ? (
+              <Tag color="volcano" icon={<LockOutlined />}>
+                已锁定 · 不可审核
+              </Tag>
+            ) : null}
             {voucher ? <CarryForwardBadge voucher={voucher} /> : null}
           </Space>
         }
@@ -281,6 +309,11 @@ export default function VoucherDetailModal({
                   {voucher && canPrintVoucher(voucher) ? (
                     <Button onClick={handlePrint}>
                       打印凭证
+                    </Button>
+                  ) : null}
+                  {voucher && voucher.status === Voucher.STATUS.DRAFT ? (
+                    <Button onClick={handleToggleApprovalLock}>
+                      {voucher.approvalLocked ? '解锁' : '锁定'}
                     </Button>
                   ) : null}
                   <Button onClick={handleLock} disabled={!voucher}>

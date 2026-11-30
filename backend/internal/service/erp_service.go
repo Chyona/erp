@@ -238,8 +238,13 @@ func (s *erpService) SaveVouchersBatch(ctx context.Context, vouchers []model.Vou
 					} else {
 						return nil, err
 					}
-				} else if vouchers[i].CreatedByAccountID == 0 {
-					vouchers[i].CreatedByAccountID = existing.CreatedByAccountID
+				} else {
+					if err := s.applyVoucherApprovalLockPolicy(existing, &vouchers[i]); err != nil {
+						return nil, err
+					}
+					if vouchers[i].CreatedByAccountID == 0 {
+						vouchers[i].CreatedByAccountID = existing.CreatedByAccountID
+					}
 				}
 			}
 		}
@@ -278,6 +283,9 @@ func (s *erpService) applyVoucherWritePolicy(ctx context.Context, voucher *model
 		}
 		return nil
 	}
+	if err := s.applyVoucherApprovalLockPolicy(existing, voucher); err != nil {
+		return err
+	}
 	if !actor.CanMutateVoucher(existing.CreatedByAccountID, existing.Status) {
 		if existing.CreatedByAccountID == 0 {
 			return errors.New("该凭证为历史数据、无归属人，仅管理员可修改")
@@ -305,6 +313,23 @@ func (s *erpService) applyVoucherWritePolicy(ctx context.Context, voucher *model
 
 func boolPtrTrue(v *bool) bool {
 	return v != nil && *v
+}
+
+// applyVoucherApprovalLockPolicy 审核锁策略：
+//  1. 客户端未携带 approvalLocked 时保留库内锁定状态与时间，避免编辑保存时误清除锁；
+//  2. 已锁定凭证禁止从草稿变为已审核（如发票未到）。
+func (s *erpService) applyVoucherApprovalLockPolicy(existing *model.Voucher, voucher *model.Voucher) error {
+	if existing == nil {
+		return nil
+	}
+	if voucher.ApprovalLocked == nil {
+		voucher.ApprovalLocked = existing.ApprovalLocked
+		voucher.ApprovalLockedAt = existing.ApprovalLockedAt
+	}
+	if voucher.Status == "approved" && existing.Status != "approved" && boolPtrTrue(existing.ApprovalLocked) {
+		return fmt.Errorf("凭证 %s 已锁定，不可审核，请先解锁", existing.VoucherNo)
+	}
+	return nil
 }
 
 func isCarryForwardVoucher(v *model.Voucher) bool {
@@ -359,6 +384,12 @@ func (s *erpService) ApproveVouchersBatch(ctx context.Context, ids []string) (*V
 		}
 		if item.Status != "draft" {
 			result.Skipped++
+			continue
+		}
+		if boolPtrTrue(item.ApprovalLocked) {
+			result.Failed = append(result.Failed, VoucherBatchFailItem{
+				ID: id, VoucherNo: item.VoucherNo, Message: "凭证已锁定，请先解锁再审核",
+			})
 			continue
 		}
 		item.Status = "approved"

@@ -20,6 +20,8 @@ export default function VoucherMoreActions({ voucher }) {
 
   const voucherType = voucher.voucherType || '记';
   const locked = voucher.status === Voucher.STATUS.LOCKED;
+  const approvalLocked = Boolean(voucher.approvalLocked);
+  const canToggleApprovalLock = voucher.status === Voucher.STATUS.DRAFT;
   const carryForward = isCarryForwardVoucher(voucher);
 
   if (carryForward) {
@@ -63,6 +65,30 @@ export default function VoucherMoreActions({ voucher }) {
       notifyDataChanged();
     } catch (err) {
       message.error(err.message || '反审核失败');
+    }
+  };
+
+  const handleToggleApprovalLock = async () => {
+    if (!canToggleApprovalLock) return;
+    const nextLocked = !approvalLocked;
+    const ok = await confirmWarning(modal, {
+      title: nextLocked ? '锁定凭证' : '解锁凭证',
+      content: nextLocked
+        ? `锁定后凭证 ${voucher.voucherNo} 将不可审核，草稿仍可编辑。确定锁定？`
+        : `确定解锁凭证 ${voucher.voucherNo}？解锁后可正常审核。`,
+      okText: nextLocked ? '锁定' : '解锁'
+    });
+    if (!ok) return;
+    try {
+      if (nextLocked) {
+        await Voucher.lockApproval(voucher.id);
+      } else {
+        await Voucher.unlockApproval(voucher.id);
+      }
+      message.success(nextLocked ? '凭证已锁定，不可审核' : '凭证已解锁');
+      notifyDataChanged();
+    } catch (err) {
+      message.error((err as Error).message || (nextLocked ? '锁定失败' : '解锁失败'));
     }
   };
 
@@ -124,6 +150,11 @@ export default function VoucherMoreActions({ voucher }) {
 
   const menuItems = [
     {
+      key: 'toggle-approval-lock',
+      label: approvalLocked ? '解锁' : '锁定（禁止审核）',
+      disabled: !canToggleApprovalLock
+    },
+    {
       key: 'unapprove',
       label: '反审核',
       disabled: voucher.status !== Voucher.STATUS.APPROVED
@@ -153,6 +184,7 @@ export default function VoucherMoreActions({ voucher }) {
   ];
 
   const onMenuClick = ({ key }) => {
+    if (key === 'toggle-approval-lock') handleToggleApprovalLock();
     if (key === 'unapprove') handleUnapprove();
     if (key === 'reverse') handleReverse();
     if (key === 'reorder') openReorder();

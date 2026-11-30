@@ -202,7 +202,12 @@ export default function VoucherList() {
 
   const selectedDraftCount = selectedIds.filter((id) => {
     const voucher = vouchers.find((v) => v.id === id);
-    return voucher?.status === Voucher.STATUS.DRAFT;
+    return voucher?.status === Voucher.STATUS.DRAFT && !voucher.approvalLocked;
+  }).length;
+
+  const selectedLockedDraftCount = selectedIds.filter((id) => {
+    const voucher = vouchers.find((v) => v.id === id);
+    return voucher?.status === Voucher.STATUS.DRAFT && Boolean(voucher.approvalLocked);
   }).length;
 
   const selectedApprovedCount = selectedIds.filter((id) => {
@@ -230,13 +235,19 @@ export default function VoucherList() {
 
   const handleBatchApprove = () => {
     if (!selectedDraftCount) {
-      message.warning('请先勾选要审核的草稿凭证');
+      message.warning(
+        selectedLockedDraftCount
+          ? '所选草稿凭证已锁定，请先解锁再审核'
+          : '请先勾选要审核的草稿凭证'
+      );
       return;
     }
 
     modal.confirm({
       title: '批量审核',
-      content: `确定将选中的 ${selectedDraftCount} 张草稿凭证审核通过？`,
+      content: selectedLockedDraftCount
+        ? `确定将选中的 ${selectedDraftCount} 张草稿凭证审核通过？另有 ${selectedLockedDraftCount} 张已锁定的草稿不会被审核。`
+        : `确定将选中的 ${selectedDraftCount} 张草稿凭证审核通过？`,
       okText: `审核 ${selectedDraftCount} 张`,
       cancelText: '取消',
       onOk: async () => {

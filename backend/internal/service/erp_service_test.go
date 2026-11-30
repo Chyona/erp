@@ -169,6 +169,66 @@ func TestErpService_VoucherBatch(t *testing.T) {
 	}
 }
 
+// TestErpService_ApprovalLock 覆盖审核锁：已锁定草稿不可审核，保存时保留锁。
+func TestErpService_ApprovalLock(t *testing.T) {
+	svc := NewErpService(newMemoryErpRepo(), nil, nil)
+	ctx := context.Background()
+	adminCtx := rbac.WithActor(ctx, &rbac.Actor{
+		AccountID: 1,
+		Username:  "admin",
+		Role:      rbac.RoleAdmin,
+	})
+
+	locked := true
+	if _, err := svc.SaveVouchersBatch(ctx, []model.Voucher{
+		{ID: "k1", VoucherNo: "记-1", Date: "2026-01-01", Status: "draft", ApprovalLocked: &locked},
+	}); err != nil {
+		t.Fatalf("SaveVouchersBatch() error = %v", err)
+	}
+
+	approve, err := svc.ApproveVouchersBatch(adminCtx, []string{"k1"})
+	if err != nil {
+		t.Fatalf("ApproveVouchersBatch() error = %v", err)
+	}
+	if approve.Approved != 0 || len(approve.Failed) != 1 {
+		t.Fatalf("ApproveVouchersBatch() = %+v, want approved=0 failed=1", approve)
+	}
+	got, _ := svc.GetVoucher(ctx, "k1")
+	if got.Status != "draft" {
+		t.Fatalf("locked voucher status = %q, want draft", got.Status)
+	}
+
+	// 保存未携带 approvalLocked 时保留锁定状态，避免编辑草稿意外解锁。
+	if _, err := svc.SaveVouchersBatch(adminCtx, []model.Voucher{
+		{ID: "k1", VoucherNo: "记-1", Date: "2026-01-01", Status: "draft"},
+	}); err != nil {
+		t.Fatalf("SaveVouchersBatch() error = %v", err)
+	}
+	got, _ = svc.GetVoucher(ctx, "k1")
+	if !boolPtrTrue(got.ApprovalLocked) {
+		t.Fatal("approval lock should be preserved when saving without the field")
+	}
+
+	// 单条保存改状态为已审核同样被拦截。
+	if _, err := svc.SaveVoucher(adminCtx, &model.Voucher{
+		ID: "k1", VoucherNo: "记-1", Date: "2026-01-01", Status: "approved",
+	}); err == nil {
+		t.Fatal("SaveVoucher approved on locked voucher should fail")
+	}
+
+	// 显式解锁后可正常审核。
+	unlocked := false
+	if _, err := svc.SaveVoucher(adminCtx, &model.Voucher{
+		ID: "k1", VoucherNo: "记-1", Date: "2026-01-01", Status: "draft", ApprovalLocked: &unlocked,
+	}); err != nil {
+		t.Fatalf("SaveVoucher unlock error = %v", err)
+	}
+	approve, err = svc.ApproveVouchersBatch(adminCtx, []string{"k1"})
+	if err != nil || approve.Approved != 1 {
+		t.Fatalf("ApproveVouchersBatch() after unlock = %+v, %v", approve, err)
+	}
+}
+
 // TestErpService_Attachments 覆盖附件 CRUD。
 func TestErpService_Attachments(t *testing.T) {
 	svc := NewErpService(newMemoryErpRepo(), nil, nil)

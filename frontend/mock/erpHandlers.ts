@@ -834,6 +834,14 @@ export async function handleErpMockRequest(
             skipped++;
             continue;
           }
+          if (item.approvalLocked) {
+            failed.push({
+              id,
+              voucherNo: String(item.voucherNo || ''),
+              message: '凭证已锁定，请先解锁再审核'
+            });
+            continue;
+          }
           item.status = 'approved';
           item.approvedAt = now;
           item.updatedAt = now;
@@ -964,6 +972,14 @@ export async function handleErpMockRequest(
         }
         if (item.status !== 'draft') {
           skipped++;
+          continue;
+        }
+        if (item.approvalLocked) {
+          failed.push({
+            id,
+            voucherNo: String(item.voucherNo || ''),
+            message: '凭证已锁定，请先解锁再审核'
+          });
           continue;
         }
         item.status = 'approved';

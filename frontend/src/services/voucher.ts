@@ -49,6 +49,8 @@ import type {
 const STATUS = { DRAFT: 'draft', APPROVED: 'approved', LOCKED: 'locked' } as const;
 const STATUS_LABEL: Record<VoucherStatus, string> = { draft: '草稿', approved: '已审核', locked: '已结账' };
 const ATTACHMENT_READONLY_TIP = '已结账或已审核的凭证不支持上传、删除、修改附件';
+/** 审核锁提示：锁定后不可审核（适用于发票未到等场景） */
+const APPROVAL_LOCKED_TIP = '凭证已锁定，请先解锁再审核';
 
 function canModifyAttachments(status: VoucherStatus) {
   return status === STATUS.DRAFT;
@@ -287,6 +289,14 @@ async function save(voucherData: VoucherInput, approve = false): Promise<Voucher
     if (existing && existing.status === STATUS.APPROVED) {
       throw new Error('凭证已审核，不可修改');
     }
+    // 编辑保存不改变审核锁；后端在客户端未携带时亦会保留
+    if (existing) {
+      normalized.approvalLocked = existing.approvalLocked;
+      normalized.approvalLockedAt = existing.approvalLockedAt;
+    }
+    if (approve && existing?.approvalLocked) {
+      throw new Error(APPROVAL_LOCKED_TIP);
+    }
   }
 
   normalized.voucherNo = `${normalized.voucherType}-${normalized.voucherNumber}`;
@@ -455,6 +465,35 @@ async function unlockManyInQuarter(period: { type: 'quarter'; year: number; quar
   return { unlocked };
 }
 
+/** 设置审核锁：锁定后凭证不可审核（发票未到等场景），草稿仍可编辑与补附件。 */
+async function setApprovalLocked(id, locked: boolean) {
+  const voucher = await ErpApi.get('vouchers', id);
+  if (!voucher) throw new Error('凭证不存在');
+  assertCarryForwardMutable(voucher);
+  if (voucher.status !== STATUS.DRAFT) {
+    throw new Error(locked ? '仅草稿凭证可锁定' : '仅草稿凭证可解锁');
+  }
+  if (locked) {
+    voucher.approvalLocked = true;
+    voucher.approvalLockedAt = new Date().toISOString();
+  } else {
+    voucher.approvalLocked = false;
+    voucher.approvalLockedAt = undefined;
+  }
+  voucher.updatedAt = new Date().toISOString();
+  await ErpApi.put('vouchers', voucher);
+  await ErpApi.addAuditLog(locked ? '锁定' : '解锁', '凭证', formatVoucherAuditDetail(voucher));
+  return voucher;
+}
+
+async function lockApproval(id) {
+  return setApprovalLocked(id, true);
+}
+
+async function unlockApproval(id) {
+  return setApprovalLocked(id, false);
+}
+
 /** 批量审核草稿凭证 */
 async function approveMany(ids: string[]) {
   const uniqueIds = [...new Set(ids)];
@@ -475,6 +514,14 @@ async function approveMany(ids: string[]) {
     }
     if (voucher.status !== STATUS.DRAFT) {
       result.skipped++;
+      continue;
+    }
+    if (voucher.approvalLocked) {
+      result.failed.push({
+        id,
+        voucherNo: voucher.voucherNo,
+        message: APPROVAL_LOCKED_TIP
+      });
       continue;
     }
     try {
@@ -1269,6 +1316,7 @@ export const Voucher = {
   STATUS,
   STATUS_LABEL,
   ATTACHMENT_READONLY_TIP,
+  APPROVAL_LOCKED_TIP,
   CARRY_FORWARD_VOUCHER_READONLY_TIP,
   DECLARED_QUARTER_READONLY_TIP: TaxDeclaration.DECLARED_QUARTER_READONLY_TIP,
   compareVouchersDesc,
@@ -1279,6 +1327,8 @@ export const Voucher = {
   lock,
   lockManyInQuarter,
   unlockManyInQuarter,
+  lockApproval,
+  unlockApproval,
   approveMany,
   unapprove,
   unapproveMany,

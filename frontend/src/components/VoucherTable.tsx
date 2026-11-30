@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Table, Button, Space, Typography, App, Upload, Tooltip, Checkbox, Popover, Pagination, Empty } from 'antd';
+import { Table, Button, Space, Tag, Typography, App, Upload, Tooltip, Checkbox, Popover, Pagination, Empty } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import ScrollTable from './ScrollTable';
 import AppTable from './AppTable';
 import EllipsisText from './EllipsisText';
 import SensitiveColumnHeader from './SensitiveColumnHeader';
-import { DeleteOutlined, DownloadOutlined, EyeOutlined, PaperClipOutlined } from '@ant-design/icons';
+import {
+  DeleteOutlined,
+  DownloadOutlined,
+  EyeOutlined,
+  LockOutlined,
+  PaperClipOutlined,
+  UnlockOutlined
+} from '@ant-design/icons';
 import { useVoucherPageNavigation } from '../hooks/useVoucherPageNavigation';
 import { enrichAttachmentDisplayNames, attachmentNameContextFromVoucher } from '../utils/attachmentName';
 import { ExportUtil } from '../services/export';
@@ -19,6 +26,7 @@ import StatusBadge from './StatusBadge';
 import VoucherMoreActions from './VoucherMoreActions';
 import VoucherAttachmentColumn from './VoucherAttachmentColumn';
 import { confirmDeleteWithPassword } from '../utils/confirmDeleteWithPassword';
+import { confirmWarning } from '../utils/confirmAction';
 import { isAttachmentDuplicateError } from '../utils/attachmentDuplicate';
 import { useOperatorDisplayLookup } from '../hooks/useOperatorDisplayLookup';
 import { normalizeTableColumns } from '../utils/normalizeTableColumns';
@@ -249,6 +257,7 @@ export default function VoucherTable({
   const useServerPagination = serverPagination && Boolean(paginationProp && onPaginationChange);
   const [uploadingId, setUploadingId] = useState('');
   const [downloadingAttachId, setDownloadingAttachId] = useState('');
+  const [unlockingApprovalId, setUnlockingApprovalId] = useState('');
   const [attachPanelVoucher, setAttachPanelVoucher] = useState<VoucherRecord | null>(null);
   const [attachPanelItems, setAttachPanelItems] = useState<Attachment[]>([]);
   const [attachPanelLoading, setAttachPanelLoading] = useState(false);
@@ -380,6 +389,26 @@ export default function VoucherTable({
       }
     });
   };
+  const handleUnlockApproval = async (voucher: VoucherRecord) => {
+    if (unlockingApprovalId) return;
+    const ok = await confirmWarning(modal, {
+      title: '解锁凭证',
+      content: `确定解锁凭证 ${voucher.voucherNo}？解锁后可正常审核。`,
+      okText: '解锁'
+    });
+    if (!ok) return;
+    setUnlockingApprovalId(voucher.id);
+    try {
+      await Voucher.unlockApproval(voucher.id);
+      message.success('凭证已解锁');
+      notifyDataChanged();
+    } catch (err) {
+      message.error((err as Error).message || '解锁失败');
+    } finally {
+      setUnlockingApprovalId('');
+    }
+  };
+
   const openVoucherPage = (voucher) => {
     if (!canAccessOwnVoucher(voucher)) return;
     // 已结账只能看详情弹窗（编辑页会拦截）
@@ -939,10 +968,40 @@ export default function VoucherTable({
       key: 'status',
       width: 80,
       onCell: (record) => resolveCellProps(record, 'status', true),
-      render: (_, record) =>
-        isEmptyPlaceholderRow(record) ? null : (
-          <StatusBadge status={record.voucher.status} voucher={record.voucher} />
-        )
+      render: (_, record) => {
+        if (isEmptyPlaceholderRow(record)) return null;
+        const voucher = record.voucher;
+        const approvalLocked =
+          Boolean(voucher.approvalLocked) && voucher.status === Voucher.STATUS.DRAFT;
+        const canUnlock = approvalLocked && canMutateVoucher(voucher);
+        return (
+          <Space size={2} direction="vertical">
+            <StatusBadge status={voucher.status} voucher={voucher} />
+            {approvalLocked ? (
+              canUnlock ? (
+                <Tooltip title="已锁定，不可审核；点击解锁">
+                  <Button
+                    type="link"
+                    size="small"
+                    className="voucher-grouped-table__unlock"
+                    icon={<UnlockOutlined />}
+                    loading={unlockingApprovalId === voucher.id}
+                    onClick={() => void handleUnlockApproval(voucher)}
+                  >
+                    解锁
+                  </Button>
+                </Tooltip>
+              ) : (
+                <Tooltip title="已锁定，不可审核">
+                  <Tag color="volcano" icon={<LockOutlined />} className="voucher-grouped-table__locked-tag">
+                    已锁定
+                  </Tag>
+                </Tooltip>
+              )
+            ) : null}
+          </Space>
+        );
+      }
     },
     {
       title: '操作',
@@ -1028,7 +1087,14 @@ export default function VoucherTable({
     pagination: useServerPagination ? false : voucherPaginationConfig,
     rowClassName: (record) => {
       if (isEmptyPlaceholderRow(record)) return 'voucher-grouped-table__row--empty';
-      return record.rowType === 'subtotal' ? 'voucher-grouped-table__row--subtotal' : '';
+      const classes = [];
+      if (record.voucher?.approvalLocked) {
+        classes.push('voucher-grouped-table__row--approval-locked');
+      }
+      if (record.rowType === 'subtotal') {
+        classes.push('voucher-grouped-table__row--subtotal');
+      }
+      return classes.join(' ');
     },
     locale: { emptyText: '暂无凭证数据' },
     size: 'small',
