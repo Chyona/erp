@@ -1,5 +1,5 @@
 import { Button, Spin, Tooltip, Upload } from 'antd';
-import { PaperClipOutlined } from '@ant-design/icons';
+import { InfoCircleOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { Voucher } from '../services/voucher';
 
 export default function VoucherAttachmentControls({
@@ -45,28 +45,33 @@ export default function VoucherAttachmentControls({
             </span>
           ) : null}
         </div>
-        <Tooltip title={canModify ? undefined : Voucher.ATTACHMENT_READONLY_TIP}>
-          <Upload
-            customRequest={onUpload}
-            showUploadList={false}
-            multiple
-            accept="image/*,.pdf"
-            disabled={!canModify || uploadBusy}
-          >
-            <Button
-              type="link"
-              size="small"
-              htmlType="button"
-              icon={<PaperClipOutlined />}
-              className="voucher-sheet__upload"
+        <span className="voucher-sheet__attach-upload-row">
+          <Tooltip title={canModify ? undefined : Voucher.ATTACHMENT_READONLY_TIP}>
+            <Upload
+              customRequest={onUpload}
+              showUploadList={false}
+              multiple
+              accept="image/*,.pdf"
               disabled={!canModify || uploadBusy}
-              loading={uploadBusy}
-              title="可一次选择多个文件"
             >
-              上传附件
-            </Button>
-          </Upload>
-        </Tooltip>
+              <Button
+                type="link"
+                size="small"
+                htmlType="button"
+                icon={<PaperClipOutlined />}
+                className="voucher-sheet__upload"
+                disabled={!canModify || uploadBusy}
+                loading={uploadBusy}
+                title="可一次选择多个文件，也可直接粘贴截图"
+              >
+                上传附件
+              </Button>
+            </Upload>
+          </Tooltip>
+          <Tooltip title="点击上传图片/PDF；也可在页面按 Ctrl+V 直接粘贴截图（支持多张，单张不超过 5MB）">
+            <InfoCircleOutlined className="voucher-sheet__attach-hint" aria-label="附件上传说明" />
+          </Tooltip>
+        </span>
       </div>
       {uploadStatus ? (
         <div className="voucher-sheet__upload-status" role="status" aria-live="polite">

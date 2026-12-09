@@ -6581,6 +6581,18 @@ body,
   z-index: 1;
 }
 
+.voucher-sheet__attach-hint {
+  color: #94a3b8;
+  font-size: 13px;
+  cursor: help;
+}
+
+.voucher-sheet__attach-upload-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .voucher-sheet__attach-wrap {
   position: relative;
   max-width: 100%;

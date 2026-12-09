@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button, Popconfirm, Upload, Tooltip, Spin } from 'antd';
+import { InfoCircleOutlined } from '@ant-design/icons';
 import EllipsisText from './EllipsisText';
 import {
   ClearOutlined,
@@ -160,22 +161,30 @@ export default function VoucherAttachmentColumn({
           <div className="voucher-sheet__attach-col-footer">
             {canModify ? <InvoiceRecognizeSwitch className="voucher-sheet__attach-col-recognize-switch" /> : null}
             {canModify ? (
-              <Upload
-                customRequest={onUpload}
-                showUploadList={false}
-                multiple
-                accept="image/*,.pdf"
-              >
-                <Button
-                  type="link"
-                  size="small"
-                  htmlType="button"
-                  icon={<PaperClipOutlined />}
-                  title="可一次选择多个文件"
+              <span className="voucher-sheet__attach-upload-row">
+                <Upload
+                  customRequest={onUpload}
+                  showUploadList={false}
+                  multiple
+                  accept="image/*,.pdf"
                 >
-                  上传附件
-                </Button>
-              </Upload>
+                  <Button
+                    type="link"
+                    size="small"
+                    htmlType="button"
+                    icon={<PaperClipOutlined />}
+                    title="可一次选择多个文件，也可直接粘贴截图"
+                  >
+                    上传附件
+                  </Button>
+                </Upload>
+                <Tooltip title="点击上传图片/PDF；也可在附件浮层打开时按 Ctrl+V 直接粘贴截图（支持多张，单张不超过 5MB）">
+                  <InfoCircleOutlined
+                    className="voucher-sheet__attach-hint"
+                    aria-label="附件上传说明"
+                  />
+                </Tooltip>
+              </span>
             ) : (
               <Tooltip title={Voucher.ATTACHMENT_READONLY_TIP}>
                 <Button

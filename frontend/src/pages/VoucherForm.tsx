@@ -134,7 +134,7 @@ export default function VoucherForm() {
   const paneKey = useTabPaneKey();
   const tabDataRefresh = useTabDataRefresh();
   const handledTabRefreshRef = useRef(tabDataRefresh);
-  const { closeTabAndOpen } = usePageTabs();
+  const { closeTabAndOpen, activeKey } = usePageTabs();
   const { message, modal } = App.useApp();
   const { accounts, refresh } = useApp();
   const { user, canAccessOwnVoucher, canMutateVoucher, can } = useAuth();
@@ -1014,6 +1014,43 @@ export default function VoucherForm() {
         onError(err);
       });
   };
+
+  // 支持直接粘贴截图作为附件（仅当前录凭证标签页生效）
+  const handleUploadRef = useRef(handleUpload);
+  handleUploadRef.current = handleUpload;
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      if (!paneKey || activeKey !== paneKey) return;
+      if (document.querySelector('.voucher-import-modal')) return;
+      const imageItems = Array.from(event.clipboardData?.items || []).filter((item) =>
+        item.type?.startsWith('image/')
+      );
+      if (!imageItems.length) return;
+      event.preventDefault();
+      if (!Voucher.canModifyAttachments(voucherStatus)) {
+        message.warning(Voucher.ATTACHMENT_READONLY_TIP);
+        return;
+      }
+      const stamp = dayjs().format('YYYYMMDD-HHmmss');
+      imageItems.forEach((item, index) => {
+        const blob = item.getAsFile();
+        if (!blob) return;
+        const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        const suffix = imageItems.length > 1 ? `-${index + 1}` : '';
+        const file = new File([blob], `截图-${stamp}${suffix}.${ext}`, {
+          type: blob.type || 'image/png'
+        });
+        handleUploadRef.current({
+          file,
+          onSuccess: () => undefined,
+          onError: () => undefined
+        });
+      });
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [activeKey, paneKey, voucherStatus, message]);
 
   const resetForNewVoucher = async (keepDate = form.getFieldValue('voucherDate') || dayjs()) => {
     const signatoryValue =

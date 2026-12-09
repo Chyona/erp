@@ -21,6 +21,7 @@ import { Voucher } from '../services/voucher';
 import type { Attachment, Voucher as VoucherRecord } from '../types';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
+import { usePageTabs, useTabPaneKey } from '../context/PageTabsContext';
 import { isCarryForwardVoucher } from '../utils/carryForwardVoucher';
 import StatusBadge from './StatusBadge';
 import VoucherMoreActions from './VoucherMoreActions';
@@ -248,6 +249,8 @@ export default function VoucherTable({
   const { message, modal } = App.useApp();
   const { refresh } = useApp();
   const { canMutateVoucher, canAccessOwnVoucher, role } = useAuth();
+  const paneKey = useTabPaneKey();
+  const { activeKey } = usePageTabs();
   const operatorLookup = useOperatorDisplayLookup();
   const [internalPage, setInternalPage] = useState(1);
   const [internalPageSize, setInternalPageSize] = useState(100);
@@ -503,6 +506,47 @@ export default function VoucherTable({
       )
     );
   };
+
+  // 附件浮层打开时，支持直接粘贴截图上传到当前凭证
+  const handleListUploadRef = useRef(handleListUpload);
+  handleListUploadRef.current = handleListUpload;
+  const canPasteAttachToPanel = Boolean(
+    attachPanelVoucher &&
+      canMutateVoucher(attachPanelVoucher) &&
+      Voucher.canModifyAttachments(attachPanelVoucher.status)
+  );
+
+  useEffect(() => {
+    if (!attachPanelVoucher || !paneKey || activeKey !== paneKey || !canPasteAttachToPanel) {
+      return undefined;
+    }
+    const voucher = attachPanelVoucher;
+    const onPaste = (event: ClipboardEvent) => {
+      if (document.querySelector('.voucher-import-modal')) return;
+      const imageItems = Array.from(event.clipboardData?.items || []).filter((item) =>
+        item.type?.startsWith('image/')
+      );
+      if (!imageItems.length) return;
+      event.preventDefault();
+      const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+      imageItems.forEach((item, index) => {
+        const blob = item.getAsFile();
+        if (!blob) return;
+        const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        const suffix = imageItems.length > 1 ? `-${index + 1}` : '';
+        const file = new File([blob], `截图-${stamp}${suffix}.${ext}`, {
+          type: blob.type || 'image/png'
+        });
+        handleListUploadRef.current(voucher, {
+          file,
+          onSuccess: () => undefined,
+          onError: () => undefined
+        } as unknown as Parameters<typeof handleListUpload>[1]);
+      });
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [attachPanelVoucher, activeKey, paneKey, canPasteAttachToPanel]);
 
   const loadAttachPanel = async (voucher: VoucherRecord) => {
     setAttachPanelLoading(true);
